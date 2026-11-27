@@ -711,7 +711,15 @@
 
             emit(event, ...args) {
                 if (this.callbacks[event]) {
-                    this.callbacks[event].forEach(cb => cb(...args));
+                    this.callbacks[event].forEach(cb => {
+                        try {
+                            cb(...args);
+                        } catch (err) {
+                            // A broken listener (e.g. an SFX error) must never be
+                            // allowed to abort the async game-logic chain (H4).
+                            console.error(`[GameLogic] listener for '${event}' threw:`, err);
+                        }
+                    });
                 }
             }
 
@@ -963,6 +971,32 @@
                     this.updateScore();
                     this.emit('bombPlaced', bx, by, rows.length);
 
+                    // The grid collapsed while the piece was frozen; if blocks now
+                    // overlap it, lift the piece above the tallest stack in its
+                    // columns so the next lock can't clobber settled blocks (H1).
+                    if (this.current && this.collides(this.current)) {
+                        let topY = BOARD_HEIGHT;
+                        for (const [px] of this.cells(this.current)) {
+                            for (let y = 0; y < BOARD_HEIGHT; y++) {
+                                if (this.grid[y][px] !== null) { topY = Math.min(topY, y); break; }
+                            }
+                        }
+                        const lift = this.current.y - (topY - 1);
+                        if (lift > 0) {
+                            this.current.y -= lift;
+                            this.emit('render');
+                        }
+                        // If even the top of the board is occupied in the piece's
+                        // columns, the board is full: end the game on the next tick
+                        // rather than overwriting settled blocks.
+                        if (this.current.y < 0) {
+                            this.current.y = 0;
+                            this.current = null;
+                            this.endGame();
+                            return;
+                        }
+                    }
+
                     // The frozen piece simply resumes its fall
                     this.emit('startFall');
 
@@ -1079,6 +1113,7 @@
                 if (!toMerge.length) return false;
 
                 const consumed = new Set();
+                const merged = [];
                 for (const [x, y] of toMerge) {
                     const key = `${x},${y}`;
                     const keyBelow = `${x},${y + 1}`;
@@ -1093,10 +1128,13 @@
                     activeCells.delete(keyBelow);
                     this.score += this.grid[y + 1][x];
                     if (this.grid[y + 1][x] > this.maxBoardValue) this.maxBoardValue = this.grid[y + 1][x];
+                    merged.push([x, y]);
                 }
 
                 this.emit('render');
-                for (const [x, y] of toMerge) {
+                // Only report pairs that were actually merged. Pairs skipped in a
+                // run of 3+ equal values would emit a null value (H4 crash).
+                for (const [x, y] of merged) {
                     this.emit('merge', x, y + 1, this.grid[y + 1][x]);
                 }
 
@@ -1277,6 +1315,9 @@
             // -- Core: play a single note --
             _note(freq, durMs, wave = 'square', vol = 0.3, dest, when = 0, track = false) {
                 if (!this.ctx) return null;
+                // -- Guard: non-finite values (e.g. NaN from a bad merge value)
+                // would make setValueAtTime throw and kill the game (H4). --
+                if (!Number.isFinite(freq) || freq <= 0) return null;
                 // -- Guard: never schedule in the past --
                 let t = this.ctx.currentTime + when;
                 if (t < this.ctx.currentTime) t = this.ctx.currentTime;
@@ -1779,6 +1820,9 @@
                     if (!this._swiping) return;
                     this._swiping = false;
 
+                    // H3: no gameplay input while paused (mirrors the keyboard path).
+                    if (this.paused) return;
+
                     const dx = pointer.x - this._swipeStartX;
                     const dy = pointer.y - this._swipeStartY;
                     const dt = this.game.loop.now - this._swipeStartT;
@@ -1794,6 +1838,19 @@
                                 this.audio.playRotate();
                             }
                         }
+                        return;
+                    }
+
+                    // ---- Bomb mode: tap places the bomb (matches help text, H2) ----
+                    if (this.logic.bombActive && dist < SWIPE_MIN_DISTANCE) {
+                        const cellX = Math.floor((pointer.x - this.boardOffsetX) / (this.cellSize + this.gap));
+                        const cellY = Math.floor((pointer.y - this.boardOffsetY) / (this.cellSize + this.gap));
+                        if (cellX >= 0 && cellX < BOARD_WIDTH && cellY >= 0 && cellY < BOARD_HEIGHT) {
+                            this.logic.bombX = cellX;
+                            this.logic.bombY = cellY;
+                            this.logic.emit('bombMove', cellX, cellY);   // move cursor to tap target
+                        }
+                        this.logic.placeBomb();
                         return;
                     }
 
