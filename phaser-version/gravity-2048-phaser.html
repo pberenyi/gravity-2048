@@ -779,6 +779,10 @@
             newGame() {
                 this.generation++;
                 this.emit('stopFall');
+                // M5: an old async chain's `finally` may still be holding `resolving = true`;
+                // reset it so the new game's piece is immediately controllable. The old
+                // chain is discarded by the `generation` checks and makes no state changes.
+                this.resolving = false;
                 this.grid = Array.from({ length: BOARD_HEIGHT }, () => Array(BOARD_WIDTH).fill(null));
                 this.score = 0;
                 this.cascadeClearCount = 0;
@@ -1006,11 +1010,6 @@
             }
 
 
-            resumeAfterBomb() {
-                if (this.running && this.current && !this.resolving) {
-                    this.emit('startFall');
-                }
-            }
             // ========== End of Bomb Methods ==========
 
             async lockCurrent() {
@@ -1255,6 +1254,7 @@
 
             endGame() {
                 this.running = false;
+                this.emit('stopFall');       // M1: stop the repeating fall timer (it would otherwise fire forever)
                 this.emit('gameOver', this.score, this.best);
             }
         }
@@ -1334,7 +1334,15 @@
                 osc.start(t);
                 osc.stop(stopT);
 
-                if (track) this._musicOscillators.push(osc);
+                if (track) {
+                    this._musicOscillators.push(osc);
+                    // M3: remove the oscillator once it finishes so the array
+                    // doesn't grow unbounded during continuous playback.
+                    osc.onended = () => {
+                        const i = this._musicOscillators.indexOf(osc);
+                        if (i !== -1) this._musicOscillators.splice(i, 1);
+                    };
+                }
                 return osc;
             }
 
@@ -1514,6 +1522,9 @@
 
             startMusic() {
                 this._init();
+                // M2: if a restart re-emits startMusic while already playing,
+                // keep the current position in the loop instead of cutting to bar 1.
+                if (this._musicTimer) return;
                 this._musicStep = 0;
                 this._musicNextTime = this.ctx.currentTime + 0.1;
                 // Restore gain if it was muted by a previous stopMusic
@@ -1803,14 +1814,18 @@
                     }
 
                     if (pointer.wasTouch || true) {          // treat mouse drags the same way
-                        this._swipeStartX = pointer.x;
-                        this._swipeStartY = pointer.y;
-                        this._swipeStartT = this.game.loop.now;
-                        this._swiping = true;
-
-                        // Track a possible second touch (two-finger → rotate CCW)
-                        if (!this._secondTouch && this.input.pointer1 !== pointer
-                            && this.input.pointer2 && this.input.pointer2.isDown) {
+                        // M6: only the FIRST finger owns the gesture. A second finger
+                        // must not overwrite the start position (that made the release
+                        // measure finger separation → spurious move/rotate/drop).
+                        if (!this._swiping) {
+                            this._swipePointer = pointer;
+                            this._swipeStartX = pointer.x;
+                            this._swipeStartY = pointer.y;
+                            this._swipeStartT = this.game.loop.now;
+                            this._swiping = true;
+                            this._secondTouch = null;
+                        } else if (!this._secondTouch && pointer !== this._swipePointer) {
+                            // A second finger landed → possible two-finger tap (rotate CCW)
                             this._secondTouch = pointer;
                         }
                     }
@@ -1818,17 +1833,46 @@
 
                 this.input.on('pointerup', (pointer) => {
                     if (!this._swiping) return;
-                    this._swiping = false;
 
                     // H3: no gameplay input while paused (mirrors the keyboard path).
-                    if (this.paused) return;
+                    if (this.paused) {
+                        this._swiping = false;
+                        this._swipePointer = null;
+                        this._secondTouch = null;
+                        return;
+                    }
+
+                    // M6: only the gesture-owning pointer's release counts.
+                    const ownsGesture = pointer === this._swipePointer;
+                    if (!ownsGesture) {
+                        // The second finger lifted first: treat as a two-finger tap
+                        // only if the owning finger barely moved.
+                        const ownDx = this._swipePointer.x - this._swipeStartX;
+                        const ownDy = this._swipePointer.y - this._swipeStartY;
+                        if (Math.hypot(ownDx, ownDy) < SWIPE_MIN_DISTANCE) {
+                            this._secondTouch = null;
+                            this._swiping = false;
+                            this._swipePointer = null;
+                            if (this.logic.bombActive) {
+                                this.logic.moveBomb(0, -1);          // up in bomb mode
+                            } else if (this.logic.rotate(-1)) {
+                                this.audio.playRotate();
+                            }
+                        }
+                        // Otherwise: ignore this release entirely; the owning
+                        // finger's pointerup still resolves the real gesture.
+                        return;
+                    }
+
+                    this._swiping = false;
+                    this._swipePointer = null;
 
                     const dx = pointer.x - this._swipeStartX;
                     const dy = pointer.y - this._swipeStartY;
                     const dt = this.game.loop.now - this._swipeStartT;
                     const dist = Math.hypot(dx, dy);
 
-                    // Two-finger tap → rotate counter-clockwise
+                    // Two-finger tap (second finger lifted after the first) → rotate CCW
                     if (this._secondTouch) {
                         this._secondTouch = null;
                         if (dist < SWIPE_MIN_DISTANCE) {
