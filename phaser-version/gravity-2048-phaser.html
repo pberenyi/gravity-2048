@@ -6,14 +6,99 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Gravity 2048 — Phaser Version</title>
     <script src="https://cdn.jsdelivr.net/npm/phaser@4.2.1/dist/phaser.js" crossorigin="anonymous"></script>
+    <script>
+        // UI-zoom (devicePixelRatio) compensation: --u = ONE PHYSICAL pixel expressed in
+        // CSS px (1/dpr). Fixed lengths are written as calc(N * var(--u)) so their PHYSICAL
+        // size is constant at any browser zoom / UI scaling level, keeping proportions.
+        // Viewport units (100dvh/vw, 20vw, %) stay raw — they are already zoom-proportional.
+        (function () {
+            function syncU() {
+                var dpr = window.devicePixelRatio || 1;
+                document.documentElement.style.setProperty('--u', (1 / dpr) + 'px');
+                syncMedia();
+            }
+            // Responsive @media blocks with dpr-compensated thresholds.
+            // A raw CSS-px threshold (e.g. 500px) is compared against viewport
+            // units (100dvh) which are ALSO CSS px — so at 300% scaling
+            // 100dvh≈360px < 500 and the block wrongly fired. Dividing the
+            // threshold by dpr makes the PHYSICAL breakpoint constant
+            // (500 physical px = 250 CSS px at 200%).
+            var MQ_BODIES = [
+                ['max-width', 720, [
+                    '.layout { gap: calc(10 * var(--u)); }',
+                    '.side { width: calc(150 * var(--u)); padding: calc(12 * var(--u)); }',
+                    '.side h2 { font-size: calc(13 * var(--u)); }',
+                    '.title-box h1 { font-size: calc(22 * var(--u)); }',
+                    '.title-box .subtitle { font-size: calc(11 * var(--u)); }',
+                    '.title-box .msg-text { font-size: calc(12 * var(--u)); }',
+                    '.title-box.show-msg .msg-text { font-size: calc(17 * var(--u)); }',
+                    '.stats { gap: calc(6 * var(--u)); }',
+                    '.stat { padding: calc(7 * var(--u)) calc(10 * var(--u)); }',
+                    '.stat strong { font-size: calc(18 * var(--u)); }',
+                    '.next { height: calc(80 * var(--u)); gap: calc(4 * var(--u)); }',
+                    '.next-block { grid-template-columns: repeat(4, calc(14 * var(--u))); grid-template-rows: repeat(2, calc(14 * var(--u))); }',
+                    '.preview-cell { width: calc(14 * var(--u)); height: calc(14 * var(--u)); }',
+                    '.preview-value { font-size: calc(13 * var(--u)); }',
+                    '.bomb-counter .bomb-icon { font-size: calc(20 * var(--u)); }',
+                    '.bomb-counter .bomb-count { font-size: calc(16 * var(--u)); }'
+                ]],
+                ['max-width', 520, [
+                    ':root { --gap: calc(3 * var(--u)); --cell: clamp(calc(20 * var(--u)), calc((100dvh - 120 * var(--u) - 19 * var(--gap)) / 20), calc(48 * var(--u))); }',
+                    'body { padding: calc(10 * var(--u)); }',
+                    '.layout { flex-direction: column; align-items: center; }',
+                    '.side { width: min(100%, calc(280 * var(--u))); }',
+                    '.stat small { font-size: calc(10 * var(--u)); }'
+                ]],
+                ['max-height', 500, [
+                    ':root { --cell: clamp(calc(18 * var(--u)), calc((100dvh - 80 * var(--u) - 19 * var(--gap)) / 20), calc(40 * var(--u))); }',
+                    'body { padding: calc(8 * var(--u)); }',
+                    'header { margin-bottom: calc(8 * var(--u)); }',
+                    '.title-box h1 { font-size: calc(20 * var(--u)); }',
+                    '.title-box .subtitle { font-size: calc(11 * var(--u)); }',
+                    '.title-box .msg-text { font-size: calc(11 * var(--u)); }',
+                    '.title-box.show-msg .msg-text { font-size: calc(15 * var(--u)); }',
+                    '.stat { padding: calc(5 * var(--u)) calc(10 * var(--u)); }',
+                    '.stat strong { font-size: calc(16 * var(--u)); }'
+                ]]
+            ];
+            function syncMedia() {
+                var dpr = window.devicePixelRatio || 1;
+                var css = '';
+                for (var i = 0; i < MQ_BODIES.length; i++) {
+                    var b = MQ_BODIES[i];
+                    css += '@media (' + b[0] + ': ' + (b[1] / dpr) + 'px) {\n';
+                    for (var j = 0; j < b[2].length; j++) css += b[2][j] + '\n';
+                    css += '}\n';
+                }
+                var el = document.getElementById('mq-responsive');
+                if (!el) {
+                    el = document.createElement('style');
+                    el.id = 'mq-responsive';
+                    document.head.appendChild(el);
+                }
+                if (el.textContent !== css) el.textContent = css;
+            }
+            function onResolutionChange() {
+                // Re-arm for the new resolution: 'change' fires when zoom/OS scaling alters dpr.
+                var mql = matchMedia('(resolution: ' + ((window.devicePixelRatio || 1) * 96) + 'dppx)');
+                mql.addEventListener('change', onResolutionChange);
+                syncU();
+            }
+            syncU();
+            onResolutionChange();
+            window.addEventListener('resize', syncU);
+            if (window.visualViewport) window.visualViewport.addEventListener('resize', syncU);
+        })();
+    </script>
     <style>
         :root {
-            --gap: 4px;
-            --side-w: clamp(150px, 20vw, 210px);   /* side panel width — scales with viewport */
-            --cell: clamp(18px,
-                min(calc((100dvh - 158px - 19 * var(--gap)) / 20),
-                    calc((100vw - var(--side-w) - 72px) / 10)),
-                64px);
+            --u: 1px;   /* fallback; the head script sets this to (1/devicePixelRatio)px */
+            --gap: calc(4 * var(--u));
+            --side-w: clamp(calc(150 * var(--u)), 20vw, calc(210 * var(--u)));   /* side panel width — scales with viewport */
+            --cell: clamp(calc(18 * var(--u)),
+                min(calc((100dvh - 158 * var(--u) - 19 * var(--gap)) / 20),
+                    calc((100vw - var(--side-w) - 72 * var(--u)) / 10)),
+                calc(64 * var(--u)));
             --board-w: 10;
             --board-h: 20;
             --bg: #11131a;
@@ -37,53 +122,53 @@
             font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
             display: flex;
             justify-content: center;
-            padding: 24px;
+            padding: calc(24 * var(--u));
         }
 
         .app {
-            width: min(920px, 100%);
+            width: min(calc(920 * var(--u)), 100%);
         }
 
         header {
             display: flex;
             justify-content: center;
             align-items: end;
-            gap: 20px;
-            margin-bottom: 8px;
+            gap: calc(20 * var(--u));
+            margin-bottom: calc(8 * var(--u));
         }
 
         h1 {
-            font-size: 30px;
+            font-size: calc(30 * var(--u));
             letter-spacing: -.03em;
         }
 
         .stats {
             display: flex;
             flex-direction: column;
-            gap: 8px;
-            margin-bottom: 15px;
+            gap: calc(8 * var(--u));
+            margin-bottom: calc(15 * var(--u));
         }
 
         .stat {
             background: var(--panel);
             border: 1px solid #303747;
-            border-radius: 12px;
-            padding: 9px 14px;
+            border-radius: calc(12 * var(--u));
+            padding: calc(9 * var(--u)) calc(14 * var(--u));
             text-align: center;
         }
 
         .stat small {
             display: block;
             color: var(--muted);
-            font-size: 11px;
+            font-size: calc(11 * var(--u));
             text-transform: uppercase;
             letter-spacing: .08em;
         }
 
         .stat strong {
             display: block;
-            font-size: 22px;
-            margin-top: 2px;
+            font-size: calc(22 * var(--u));
+            margin-top: calc(2 * var(--u));
         }
 
         /* ---- Pinball-style title / message display ---- */
@@ -91,9 +176,9 @@
             position: relative;
             background: var(--panel);
             border: 1px solid #303747;
-            border-radius: 12px;
-            padding: 10px 20px;
-            min-height: 58px;
+            border-radius: calc(12 * var(--u));
+            padding: calc(10 * var(--u)) calc(20 * var(--u));
+            min-height: calc(58 * var(--u));
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -104,7 +189,7 @@
         }
 
         .title-box h1 {
-            font-size: 28px;
+            font-size: calc(28 * var(--u));
             letter-spacing: -.03em;
             margin: 0;
             transition: opacity 0.25s ease;
@@ -112,8 +197,8 @@
 
         .title-box .subtitle {
             color: var(--muted);
-            font-size: 13px;
-            margin-top: 2px;
+            font-size: calc(13 * var(--u));
+            margin-top: calc(2 * var(--u));
             transition: opacity 0.25s ease;
         }
 
@@ -123,9 +208,9 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            padding: 0 12px;
+            padding: 0 calc(12 * var(--u));
             font-weight: 700;
-            font-size: 15px;
+            font-size: calc(15 * var(--u));
             color: var(--accent);
             text-align: center;
             opacity: 0;
@@ -135,15 +220,15 @@
 
         /* ---- Make cascade / event messages more visible ---- */
         .title-box.show-msg .msg-text {
-            font-size: 22px;
+            font-size: calc(22 * var(--u));
             color: #ffffff;
             text-shadow:
-                0 0 12px var(--accent),
-                0 0 24px var(--accent),
-                0 0 48px rgba(125, 211, 252, 0.6);
+                0 0 calc(12 * var(--u)) var(--accent),
+                0 0 calc(24 * var(--u)) var(--accent),
+                0 0 calc(48 * var(--u)) rgba(125, 211, 252, 0.6);
             animation: msgPop 0.35s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
             background: rgba(125, 211, 252, 0.10);
-            border-radius: 8px;
+            border-radius: calc(8 * var(--u));
             opacity: 1;
         }
 
@@ -172,23 +257,17 @@
         .layout {
             display: flex;
             justify-content: center;
-            gap: 22px;
+            gap: calc(22 * var(--u));
             align-items: flex-start;
-        }
-
-        header {
-            display: flex;
-            justify-content: center;
-            margin-bottom: 8px;
         }
 
         .board-wrap {
             position: relative;
-            padding: 9px;
+            padding: calc(9 * var(--u));
             background: #090b10;
             border: 1px solid #343b4c;
-            border-radius: 15px;
-            box-shadow: 0 20px 60px #0008;
+            border-radius: calc(15 * var(--u));
+            box-shadow: 0 calc(20 * var(--u)) calc(60 * var(--u)) #0008;
         }
 
         #game {
@@ -204,45 +283,45 @@
             flex: 0 0 var(--side-w);
             background: var(--panel);
             border: 1px solid #303747;
-            border-radius: 15px;
-            padding: 16px;
+            border-radius: calc(15 * var(--u));
+            padding: calc(16 * var(--u));
         }
 
         .side h2 {
-            margin: 0 0 12px;
-            font-size: 15px;
+            margin: 0 0 calc(12 * var(--u));
+            font-size: calc(15 * var(--u));
         }
 
         .next {
-            height: 100px;
+            height: calc(100 * var(--u));
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            gap: 6px;
-            margin-bottom: 15px;
+            gap: calc(6 * var(--u));
+            margin-bottom: calc(15 * var(--u));
             background: #11151e;
-            border-radius: 10px;
+            border-radius: calc(10 * var(--u));
             border: 1px solid #303747;
         }
 
         .next-block {
             display: grid;
-            grid-template-columns: repeat(4, 18px);
-            grid-template-rows: repeat(2, 18px);
-            gap: 2px;
+            grid-template-columns: repeat(4, calc(18 * var(--u)));
+            grid-template-rows: repeat(2, calc(18 * var(--u)));
+            gap: calc(2 * var(--u));
         }
 
         .preview-cell {
-            width: 18px;
-            height: 18px;
-            border-radius: 3px;
+            width: calc(18 * var(--u));
+            height: calc(18 * var(--u));
+            border-radius: calc(3 * var(--u));
             background: var(--accent);
             box-shadow: inset 0 0 0 1px #ffffff35;
         }
 
         .preview-value {
-            font-size: 16px;
+            font-size: calc(16 * var(--u));
             font-weight: 800;
             color: var(--accent);
         }
@@ -250,41 +329,41 @@
         .bomb-counter {
             display: flex;
             align-items: center;
-            gap: 10px;
-            margin-bottom: 15px;
-            padding: 10px 12px;
+            gap: calc(10 * var(--u));
+            margin-bottom: calc(15 * var(--u));
+            padding: calc(10 * var(--u)) calc(12 * var(--u));
             background: #11151e;
-            border-radius: 10px;
+            border-radius: calc(10 * var(--u));
             border: 1px solid #303747;
         }
 
         .bomb-counter .bomb-icon {
-            font-size: 24px;
+            font-size: calc(24 * var(--u));
         }
 
         .bomb-counter .bomb-info {
             display: flex;
             flex-direction: column;
-            gap: 1px;
+            gap: calc(1 * var(--u));
         }
 
         .bomb-counter .bomb-label {
-            font-size: 10px;
+            font-size: calc(10 * var(--u));
             color: var(--muted);
             text-transform: uppercase;
             letter-spacing: .08em;
         }
 
         .bomb-counter .bomb-count {
-            font-size: 20px;
+            font-size: calc(20 * var(--u));
             font-weight: 800;
             color: #f97316;
         }
 
         .bomb-counter .bomb-hint {
-            font-size: 10px;
+            font-size: calc(10 * var(--u));
             color: var(--muted);
-            margin-top: 2px;
+            margin-top: calc(2 * var(--u));
         }
 
         button {
@@ -292,14 +371,17 @@
             border: 1px solid #3b4558;
             background: #252b38;
             color: var(--text);
-            border-radius: 9px;
-            padding: 10px;
+            border-radius: calc(9 * var(--u));
+            padding: calc(10 * var(--u));
             cursor: pointer;
             font-weight: 650;
+            /* Explicit size: without this buttons inherit the UA default (raw CSS px,
+               ~13.3px) which grows with browser zoom. --u keeps it physically constant. */
+            font-size: calc(14 * var(--u));
         }
 
         #restart {
-            margin: 16px 0;
+            margin: calc(16 * var(--u)) 0;
         }
 
         button:hover {
@@ -309,14 +391,14 @@
         /* ---- Audio toggle buttons ---- */
         .audio-row {
             display: flex;
-            gap: 8px;
-            margin-bottom: 12px;
+            gap: calc(8 * var(--u));
+            margin-bottom: calc(12 * var(--u));
         }
 
         .audio-row button {
             flex: 1;
-            padding: 8px;
-            font-size: 13px;
+            padding: calc(8 * var(--u));
+            font-size: calc(13 * var(--u));
             opacity: 0.45;
             transition: opacity 0.2s, background 0.2s, border-color 0.2s, color 0.2s;
         }
@@ -339,23 +421,18 @@
 
         .help {
             color: var(--muted);
-            font-size: 12px;
+            font-size: calc(12 * var(--u));
             line-height: 1.55;
-            margin-top: 15px;
-        }
-
-        .msg-bar.show {
-            opacity: 1;
-            transform: translateY(0);
+            margin-top: calc(15 * var(--u));
         }
 
         .overlay {
             position: absolute;
-            inset: 9px;
+            inset: calc(9 * var(--u));
             display: none;
             place-items: center;
             background: #080a0fcc;
-            border-radius: 10px;
+            border-radius: calc(10 * var(--u));
             text-align: center;
             z-index: 5;
         }
@@ -365,162 +442,34 @@
         }
 
         .overlay h2 {
-            font-size: 30px;
-            margin: 0 0 6px;
+            font-size: calc(30 * var(--u));
+            margin: 0 0 calc(6 * var(--u));
         }
 
         .overlay p {
             color: var(--muted);
-            margin: 0 0 16px;
+            font-size: calc(16 * var(--u));
+            margin: 0 0 calc(16 * var(--u));
         }
 
         .overlay button {
             width: auto;
-            padding: 10px 22px;
+            padding: calc(10 * var(--u)) calc(22 * var(--u));
         }
 
         kbd {
             background: #202633;
             border: 1px solid #3a4354;
             border-bottom-width: 2px;
-            border-radius: 5px;
-            padding: 2px 6px;
+            border-radius: calc(5 * var(--u));
+            padding: calc(2 * var(--u)) calc(6 * var(--u));
             color: #fff;
         }
 
-        @media (max-width: 720px) {
-            .layout {
-                gap: 10px;
-            }
-
-            .side {
-                width: 150px;
-                padding: 12px;
-            }
-
-            .side h2 {
-                font-size: 13px;
-            }
-
-            .title-box h1 {
-                font-size: 22px;
-            }
-
-            .title-box .subtitle {
-                font-size: 11px;
-            }
-
-            .title-box .msg-text {
-                font-size: 12px;
-            }
-
-            .title-box.show-msg .msg-text {
-                font-size: 17px;
-            }
-
-            .stats {
-                gap: 6px;
-            }
-
-            .stat {
-                padding: 7px 10px;
-            }
-
-            .stat strong {
-                font-size: 18px;
-            }
-
-            .next {
-                height: 80px;
-                gap: 4px;
-            }
-
-            .next-block {
-                grid-template-columns: repeat(4, 14px);
-                grid-template-rows: repeat(2, 14px);
-            }
-
-            .preview-cell {
-                width: 14px;
-                height: 14px;
-            }
-
-            .preview-value {
-                font-size: 13px;
-            }
-
-            .bomb-counter .bomb-icon {
-                font-size: 20px;
-            }
-
-            .bomb-counter .bomb-count {
-                font-size: 16px;
-            }
-
-        }
-
-        @media (max-width: 520px) {
-            :root {
-                --gap: 3px;
-                --cell: clamp(20px, calc((100dvh - 120px - 19 * var(--gap)) / 20), 48px);
-            }
-
-            body {
-                padding: 10px;
-            }
-
-            .layout {
-                flex-direction: column;
-                align-items: center;
-            }
-
-            .side {
-                width: min(100%, 280px);
-            }
-
-            .stat small {
-                font-size: 10px;
-            }
-
-        }
-
-        @media (max-height: 500px) {
-            :root {
-                --cell: clamp(18px, calc((100dvh - 80px - 19 * var(--gap)) / 20), 40px);
-            }
-
-            body {
-                padding: 8px;
-            }
-
-            header {
-                margin-bottom: 8px;
-            }
-
-            .title-box h1 {
-                font-size: 20px;
-            }
-
-            .title-box .subtitle {
-                font-size: 11px;
-            }
-
-            .title-box .msg-text {
-                font-size: 11px;
-            }
-
-            .title-box.show-msg .msg-text {
-                font-size: 15px;
-            }
-
-            .stat {
-                padding: 5px 10px;
-            }
-
-            .stat strong {
-                font-size: 16px;
-            }
-        }
+        /* The @media (max-width / max-height) responsive blocks are generated
+           dynamically by the head script (syncMedia): their thresholds are
+           threshold/dpr CSS-px so the PHYSICAL breakpoint is constant at any
+           UI scaling. See syncMedia() in the <script> above. */
     </style>
 </head>
 
@@ -577,7 +526,7 @@
                     <kbd>↑</kbd> / <kbd>X</kbd> rotate CW &nbsp;<br>
                     <kbd>Z</kbd> rotate CCW<br>
                     <kbd>Space</kbd> hard drop / place bomb<br><br>
-                    <kbd>B</kbd> activate bomb &nbsp;<br>
+                    <kbd>B</kbd> activate bomb / <kbd>Esc</kbd> cancel &nbsp;<br>
                     <kbd>R</kbd> restart &nbsp;<br>
                     <kbd>P</kbd> pause<br><br>
                     <b>Touch / Swipe</b><br>
@@ -637,11 +586,6 @@
         const BOMB_COLOR = 0xff3300;
         const BOMB_TEXT_COLOR = '#ffffff';
 
-        const TEXT_COLORS = {
-            light: 0x111111,
-            dark: 0xffffff
-        };
-
         const SHAPES = {
             I: [[0, 0], [1, 0], [2, 0], [3, 0]],
             O: [[1, 0], [2, 0], [1, 1], [2, 1]],
@@ -654,7 +598,7 @@
 
         // --- Swipe-gesture tuning ---
         const SWIPE_MIN_DISTANCE = 30;   // px the pointer must travel to count as a swipe
-        const SWIPE_MAX_TIME = 400;  // ms; faster than this = "hard" action
+        const SWIPE_MAX_TIME = 400;  // ms; a down-swipe faster than this counts as a hard drop
         const SWIPE_RATIO = 2;   // |dx| > SWIPE_RATIO * |dy|  → horizontal, etc.
 
         // Precompute all rotations for each shape, normalised to the top-left of the bounding box
@@ -678,7 +622,9 @@
         // ========== Game Logic ==========
         class GameLogic {
             constructor() {
-                this.grid = [];
+                // L3: fully-formed grid from the start, so collides() is safe
+                // even before the first newGame().
+                this.grid = Array.from({ length: BOARD_HEIGHT }, () => Array(BOARD_WIDTH).fill(null));
                 this.current = null;
                 this.nextType = null;
                 this.nextValue = null;
@@ -711,7 +657,15 @@
 
             emit(event, ...args) {
                 if (this.callbacks[event]) {
-                    this.callbacks[event].forEach(cb => cb(...args));
+                    this.callbacks[event].forEach(cb => {
+                        try {
+                            cb(...args);
+                        } catch (err) {
+                            // A broken listener (e.g. an SFX error) must never be
+                            // allowed to abort the async game-logic chain (H4).
+                            console.error(`[GameLogic] listener for '${event}' threw:`, err);
+                        }
+                    });
                 }
             }
 
@@ -771,6 +725,10 @@
             newGame() {
                 this.generation++;
                 this.emit('stopFall');
+                // M5: an old async chain's `finally` may still be holding `resolving = true`;
+                // reset it so the new game's piece is immediately controllable. The old
+                // chain is discarded by the `generation` checks and makes no state changes.
+                this.resolving = false;
                 this.grid = Array.from({ length: BOARD_HEIGHT }, () => Array(BOARD_WIDTH).fill(null));
                 this.score = 0;
                 this.cascadeClearCount = 0;
@@ -890,6 +848,17 @@
                 return true;
             }
 
+            // L7: cancel an activated bomb — return it to the pool, resume the fall.
+            cancelBomb() {
+                if (!this.bombActive) return false;
+                this.bombActive = false;
+                this.bombsAvailable++;
+                this.emit('bombCancelled');
+                this.emit('bombCount', this.bombsAvailable);
+                this.emit('startFall');
+                return true;
+            }
+
             moveBomb(dx, dy) {
                 if (!this.bombActive) return false;
 
@@ -963,6 +932,32 @@
                     this.updateScore();
                     this.emit('bombPlaced', bx, by, rows.length);
 
+                    // The grid collapsed while the piece was frozen; if blocks now
+                    // overlap it, lift the piece above the tallest stack in its
+                    // columns so the next lock can't clobber settled blocks (H1).
+                    if (this.current && this.collides(this.current)) {
+                        let topY = BOARD_HEIGHT;
+                        for (const [px] of this.cells(this.current)) {
+                            for (let y = 0; y < BOARD_HEIGHT; y++) {
+                                if (this.grid[y][px] !== null) { topY = Math.min(topY, y); break; }
+                            }
+                        }
+                        const lift = this.current.y - (topY - 1);
+                        if (lift > 0) {
+                            this.current.y -= lift;
+                            this.emit('render');
+                        }
+                        // If even the top of the board is occupied in the piece's
+                        // columns, the board is full: end the game on the next tick
+                        // rather than overwriting settled blocks.
+                        if (this.current.y < 0) {
+                            this.current.y = 0;
+                            this.current = null;
+                            this.endGame();
+                            return;
+                        }
+                    }
+
                     // The frozen piece simply resumes its fall
                     this.emit('startFall');
 
@@ -972,11 +967,6 @@
             }
 
 
-            resumeAfterBomb() {
-                if (this.running && this.current && !this.resolving) {
-                    this.emit('startFall');
-                }
-            }
             // ========== End of Bomb Methods ==========
 
             async lockCurrent() {
@@ -1079,6 +1069,7 @@
                 if (!toMerge.length) return false;
 
                 const consumed = new Set();
+                const merged = [];
                 for (const [x, y] of toMerge) {
                     const key = `${x},${y}`;
                     const keyBelow = `${x},${y + 1}`;
@@ -1093,10 +1084,13 @@
                     activeCells.delete(keyBelow);
                     this.score += this.grid[y + 1][x];
                     if (this.grid[y + 1][x] > this.maxBoardValue) this.maxBoardValue = this.grid[y + 1][x];
+                    merged.push([x, y]);
                 }
 
                 this.emit('render');
-                for (const [x, y] of toMerge) {
+                // Only report pairs that were actually merged. Pairs skipped in a
+                // run of 3+ equal values would emit a null value (H4 crash).
+                for (const [x, y] of merged) {
                     this.emit('merge', x, y + 1, this.grid[y + 1][x]);
                 }
 
@@ -1217,6 +1211,7 @@
 
             endGame() {
                 this.running = false;
+                this.emit('stopFall');       // M1: stop the repeating fall timer (it would otherwise fire forever)
                 this.emit('gameOver', this.score, this.best);
             }
         }
@@ -1277,6 +1272,9 @@
             // -- Core: play a single note --
             _note(freq, durMs, wave = 'square', vol = 0.3, dest, when = 0, track = false) {
                 if (!this.ctx) return null;
+                // -- Guard: non-finite values (e.g. NaN from a bad merge value)
+                // would make setValueAtTime throw and kill the game (H4). --
+                if (!Number.isFinite(freq) || freq <= 0) return null;
                 // -- Guard: never schedule in the past --
                 let t = this.ctx.currentTime + when;
                 if (t < this.ctx.currentTime) t = this.ctx.currentTime;
@@ -1293,7 +1291,15 @@
                 osc.start(t);
                 osc.stop(stopT);
 
-                if (track) this._musicOscillators.push(osc);
+                if (track) {
+                    this._musicOscillators.push(osc);
+                    // M3: remove the oscillator once it finishes so the array
+                    // doesn't grow unbounded during continuous playback.
+                    osc.onended = () => {
+                        const i = this._musicOscillators.indexOf(osc);
+                        if (i !== -1) this._musicOscillators.splice(i, 1);
+                    };
+                }
                 return osc;
             }
 
@@ -1473,6 +1479,9 @@
 
             startMusic() {
                 this._init();
+                // M2: if a restart re-emits startMusic while already playing,
+                // keep the current position in the loop instead of cutting to bar 1.
+                if (this._musicTimer) return;
                 this._musicStep = 0;
                 this._musicNextTime = this.ctx.currentTime + 0.1;
                 // Restore gain if it was muted by a previous stopMusic
@@ -1528,8 +1537,7 @@
                 const fillRatio = this._tempoProvider ? this._tempoProvider() : 0;
                 const octaveUp = fillRatio > this._octaveShiftThreshold ? 2 : 1;
 
-                // Schedule as many steps as fit in the lookahead window (~120 ms)
-                const lookaheadMs = 120;
+                // Schedule up to 8 steps per tick (the ~120 ms lookahead window).
                 let scheduled = 0;
 
                 while (this._musicStep < this._musicStepCount && scheduled < 8) {
@@ -1625,6 +1633,7 @@
                 if (this._musicStep >= this._musicStepCount) {
                     this._musicStep = 0;
                     this._leadPatterns = [];          // ← fresh random picks next cycle
+                    this._bassPatterns = [];          // L9: re-randomize bass per loop too (was static)
                 }
 
                 // Reschedule just before we run out of scheduled notes
@@ -1670,6 +1679,11 @@
                 this.buildTileTextures();
                 this.buildBombTexture();
 
+                // High-DPI: supersample the canvas backing store (logical × dpr)
+                // and zoom the camera by dpr. Deferred to scene:ready because the
+                // main camera is only created AFTER create() returns.
+                applyHiDPI();
+
                 // -- Inject Phaser-backed sleep into the logic --
                 this.logic.setSleep((ms) =>
                     new Promise(resolve => this.time.delayedCall(ms, resolve))
@@ -1692,12 +1706,16 @@
                     this.showBombAt(x, y);
                     this.updateBombUI();
                 });
+                this.logic.on('bombCancelled', () => {
+                    this.hideBomb();
+                    this.updateBombUI();
+                });
                 this.logic.on('bombMove', (x, y) => {
                     this.moveBombTo(x, y);
                 });
                 this.logic.on('bombLost', () => {
                     this.hideBomb();
-                    this.showMessage('💣 Bomb lost!');
+                    this.showMessage('💣 Bomb lost — spent!');
                 });
                 this.logic.on('bombInvalid', (x, y) => {
                     this.showMessage('❌ Cell occupied!');
@@ -1761,15 +1779,21 @@
                         this.audio._init();
                     }
 
-                    if (pointer.wasTouch || true) {          // treat mouse drags the same way
-                        this._swipeStartX = pointer.x;
-                        this._swipeStartY = pointer.y;
-                        this._swipeStartT = this.game.loop.now;
-                        this._swiping = true;
-
-                        // Track a possible second touch (two-finger → rotate CCW)
-                        if (!this._secondTouch && this.input.pointer1 !== pointer
-                            && this.input.pointer2 && this.input.pointer2.isDown) {
+                    // L1: treat mouse drags the same as touch (the `wasTouch || true`
+                    // condition was always true).
+                    {
+                        // M6: only the FIRST finger owns the gesture. A second finger
+                        // must not overwrite the start position (that made the release
+                        // measure finger separation → spurious move/rotate/drop).
+                        if (!this._swiping) {
+                            this._swipePointer = pointer;
+                            this._swipeStartX = pointer.worldX;
+                            this._swipeStartY = pointer.worldY;
+                            this._swipeStartT = this.game.loop.now;
+                            this._swiping = true;
+                            this._secondTouch = null;
+                        } else if (!this._secondTouch && pointer !== this._swipePointer) {
+                            // A second finger landed → possible two-finger tap (rotate CCW)
                             this._secondTouch = pointer;
                         }
                     }
@@ -1777,14 +1801,46 @@
 
                 this.input.on('pointerup', (pointer) => {
                     if (!this._swiping) return;
-                    this._swiping = false;
 
-                    const dx = pointer.x - this._swipeStartX;
-                    const dy = pointer.y - this._swipeStartY;
+                    // H3: no gameplay input while paused (mirrors the keyboard path).
+                    if (this.paused) {
+                        this._swiping = false;
+                        this._swipePointer = null;
+                        this._secondTouch = null;
+                        return;
+                    }
+
+                    // M6: only the gesture-owning pointer's release counts.
+                    const ownsGesture = pointer === this._swipePointer;
+                    if (!ownsGesture) {
+                        // The second finger lifted first: treat as a two-finger tap
+                        // only if the owning finger barely moved.
+                        const ownDx = this._swipePointer.worldX - this._swipeStartX;
+                        const ownDy = this._swipePointer.worldY - this._swipeStartY;
+                        if (Math.hypot(ownDx, ownDy) < SWIPE_MIN_DISTANCE) {
+                            this._secondTouch = null;
+                            this._swiping = false;
+                            this._swipePointer = null;
+                            if (this.logic.bombActive) {
+                                this.logic.moveBomb(0, -1);          // up in bomb mode
+                            } else if (this.logic.rotate(-1)) {
+                                this.audio.playRotate();
+                            }
+                        }
+                        // Otherwise: ignore this release entirely; the owning
+                        // finger's pointerup still resolves the real gesture.
+                        return;
+                    }
+
+                    this._swiping = false;
+                    this._swipePointer = null;
+
+                    const dx = pointer.worldX - this._swipeStartX;
+                    const dy = pointer.worldY - this._swipeStartY;
                     const dt = this.game.loop.now - this._swipeStartT;
                     const dist = Math.hypot(dx, dy);
 
-                    // Two-finger tap → rotate counter-clockwise
+                    // Two-finger tap (second finger lifted after the first) → rotate CCW
                     if (this._secondTouch) {
                         this._secondTouch = null;
                         if (dist < SWIPE_MIN_DISTANCE) {
@@ -1794,6 +1850,19 @@
                                 this.audio.playRotate();
                             }
                         }
+                        return;
+                    }
+
+                    // ---- Bomb mode: tap places the bomb (matches help text, H2) ----
+                    if (this.logic.bombActive && dist < SWIPE_MIN_DISTANCE) {
+                        const cellX = Math.floor((pointer.worldX - this.boardOffsetX) / (this.cellSize + this.gap));
+                        const cellY = Math.floor((pointer.worldY - this.boardOffsetY) / (this.cellSize + this.gap));
+                        if (cellX >= 0 && cellX < BOARD_WIDTH && cellY >= 0 && cellY < BOARD_HEIGHT) {
+                            this.logic.bombX = cellX;
+                            this.logic.bombY = cellY;
+                            this.logic.emit('bombMove', cellX, cellY);   // move cursor to tap target
+                        }
+                        this.logic.placeBomb();
                         return;
                     }
 
@@ -1893,76 +1962,120 @@
             }
 
             buildTileTextures() {
-                const pad = 2;
+                // High-DPI: bake each tile at device-pixel resolution so it stays crisp at
+                // 100–300% Windows scaling. dpr is capped at 3 (the target range) to bound
+                // memory. All geometry is PROPORTIONAL to the (CSS-px) cell, so the physical
+                // appearance is identical at every zoom level (no "blocks become circles").
+                const dpr = Math.min(window.devicePixelRatio || 1, 3);
                 const size = this.cellSize;
+                const pad = Math.max(1, Math.round(size * 0.05));
                 const inner = size - pad * 2;
-                const radius = 4;
+                const radius = Math.max(1, Math.round(size * 0.11));
+                const lineWidth = Math.max(1, Math.round(size * 0.08));
 
-                const values = Object.keys(TILE_COLORS).map(Number);
+                // L8: also build textures for values above 4096 (merges keep
+                // doubling forever) so 8192+ tiles show their real number.
+                const values = [
+                    ...Object.keys(TILE_COLORS).map(Number),
+                    8192, 16384, 32768
+                ];
 
                 for (const val of values) {
-                    const color = TILE_COLORS[val];
+                    const color = TILE_COLORS[val] ?? 0x22d3ee;   // keep the top color beyond the palette
                     const textColor = val >= 64 ? '#ffffff' : '#111111';
                     const str = String(val);
 
-                    // Font sizing — match original: clamp(12, cell * 0.45, 22)
-                    const fontPx = Math.min(22, Math.max(12, Math.round(this.cellSize * 0.45)));
+                    // Long values (≥ 4 digits) render on TWO lines so they fit the block:
+                    // 1024 → "10 / 24", 16384 → "163 / 84", 32768 → "327 / 68".
+                    const half = Math.ceil(str.length / 2);
+                    const label = str.length >= 4
+                        ? str.slice(0, half) + '\n' + str.slice(half)
+                        : str;
+                    const multiLine = str.length >= 4;
 
+                    // Font scales with the cell. For two-line labels the HEIGHT is the
+                    // binding constraint (2 lines ≈ 2.4× font), so size by that; the
+                    // single-line floor stays proportional so it can't exceed a dpr-shrunk
+                    // CSS-px cell at 150/200/300% scaling.
+                    const fontPx = multiLine
+                        ? Math.min(22, Math.round(this.cellSize * 0.38))
+                        : Math.min(22,
+                            Math.max(Math.round(this.cellSize * 0.2),
+                                Math.round(this.cellSize * 0.45)));
+
+                    // resolution: dpr → the framebuffer is cell*dpr device px while draw()
+                    // coordinates stay logical (cell px), so vector edges re-rasterize crisp.
                     const rt = this.make.renderTexture({
-                        width: this.cellSize, height: this.cellSize
+                        width: this.cellSize, height: this.cellSize, resolution: dpr
                     });
+                    if (typeof rt.setResolution === 'function' && rt.resolution !== dpr) {
+                        rt.setResolution(dpr);
+                    }
 
                     // -- Background --
                     const gfx = this.make.graphics({ x: 0, y: 0, add: false });
                     gfx.fillStyle(color, 1);
                     gfx.fillRoundedRect(pad, pad, inner, inner, radius);
                     const outlineColor = val >= 64 ? 0xffffff : 0xffff26;
-                    gfx.lineStyle(3, outlineColor, 1);
+                    gfx.lineStyle(lineWidth, outlineColor, 1);
                     gfx.strokeRoundedRect(pad, pad, inner, inner, radius);
                     rt.draw(gfx, 0, 0);
 
-                    // -- Number --
+                    // -- Number -- (long values are two lines, e.g. "10\n24")
                     const textStyle = {
                         fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
                         fontSize: `${fontPx}px`,
                         fontStyle: 'bold',
                         color: textColor,
                         align: 'center',
+                        lineSpacing: multiLine ? -Math.round(fontPx * 0.15) : 0,
                     };
 
-                    const txt = this.make.text({ x: 0, y: 0, text: str, style: textStyle });
+                    const txt = this.make.text({ x: 0, y: 0, text: label, style: textStyle });
+                    // Text is a pre-rendered bitmap: without this it would be sampled
+                    // from its resolution-1 canvas (blurry) — setResolution(dpr) re-rasterizes
+                    // the glyphs at dpr while keeping logical size, so it does NOT double-count.
+                    txt.setResolution(dpr);
                     txt.setOrigin(0.5, 0.5);
                     txt.setPosition(this.cellSize / 2, this.cellSize / 2);
                     rt.draw(txt);
 
                     // -- Save & clean up --
+                    // Key per dpr so a monitor/zoom change never reuses a stale low-res tile.
                     rt.render();
                     txt.destroy();
                     gfx.destroy();
-                    rt.saveTexture(`tile-${val}`);
+                    rt.saveTexture(`tile-${val}@${dpr}`);
                     rt.destroy();
                 }
             }
 
             buildBombTexture() {
-                const pad = 2;
+                const dpr = Math.min(window.devicePixelRatio || 1, 3);
                 const size = this.cellSize;
+                const pad = Math.max(1, Math.round(size * 0.05));
                 const inner = size - pad * 2;
-                const radius = 4;
+                const radius = Math.max(1, Math.round(size * 0.11));
+                const lineWidth = Math.max(1, Math.round(size * 0.08));
 
                 const rt = this.make.renderTexture({
-                    width: this.cellSize, height: this.cellSize
+                    width: this.cellSize, height: this.cellSize, resolution: dpr
                 });
+                if (typeof rt.setResolution === 'function' && rt.resolution !== dpr) {
+                    rt.setResolution(dpr);
+                }
 
                 const gfx = this.make.graphics({ x: 0, y: 0, add: false });
-                gfx.lineStyle(3, 0xffff00, 0.8);
+                gfx.lineStyle(lineWidth, 0xffff00, 0.8);
                 gfx.strokeRoundedRect(pad, pad, inner, inner, radius);
                 gfx.fillStyle(BOMB_COLOR, 1);
-                gfx.fillRoundedRect(pad + 2, pad + 2, inner - 4, inner - 4, radius - 1);
+                const inset = Math.max(1, Math.round(size * 0.05));
+                gfx.fillRoundedRect(pad + inset, pad + inset, inner - inset * 2, inner - inset * 2, Math.max(1, radius - 1));
                 rt.draw(gfx, 0, 0);
 
-
-                const fontPx = Math.min(24, Math.max(14, Math.round(this.cellSize * 0.55)));
+                // Proportional font (no absolute floor): at 300% the CSS-px cell is ~1/3 of
+                // the 100% cell, so the glyph shrinks in step and stays inside the block.
+                const fontPx = Math.max(4, Math.round(this.cellSize * 0.55));
                 const textStyle = {
                     fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
                     fontSize: `${fontPx}px`,
@@ -1971,15 +2084,15 @@
                     align: 'center',
                 };
                 const txt = this.make.text({ x: 0, y: 0, text: '💣', style: textStyle });
+                txt.setResolution(dpr);
                 txt.setOrigin(0.5, 0.5);
                 txt.setPosition(this.cellSize / 2, this.cellSize / 2);
                 rt.draw(txt);
 
-
                 rt.render();
                 gfx.destroy();
                 txt.destroy();
-                rt.saveTexture('tile-bomb');
+                rt.saveTexture(`tile-bomb@${dpr}`);
                 rt.destroy();
             }
 
@@ -1994,7 +2107,7 @@
                 }
                 if (this.paused) return;
 
-                const gameKeys = ['arrowleft', 'arrowright', 'arrowdown', 'arrowup', ' ', 'x', 'z', 'r', 'b'];
+                const gameKeys = ['arrowleft', 'arrowright', 'arrowdown', 'arrowup', ' ', 'x', 'z', 'r', 'b', 'escape'];
                 const arrowKeys = ['arrowleft', 'arrowright', 'arrowdown'];
                 if (gameKeys.includes(key)) {
                     event.preventDefault();
@@ -2009,6 +2122,15 @@
                     else if (key === 'arrowdown') { this.logic.moveBomb(0, 1); }
                     else if (key === 'arrowup' || key === 'x') { this.logic.moveBomb(0, -1); }
                     else if (key === ' ') { this.logic.placeBomb(); }
+                    else if (key === 'escape' || key === 'b') { this.logic.cancelBomb(); }   // L7: cancel
+                    else if (key === 'r') {                                                 // L7: R works in bomb mode
+                        document.getElementById('gameover').classList.remove('show');
+                        const titleBox = document.getElementById('titleDisplay');
+                        titleBox.classList.remove('show-msg');
+                        this.hideBomb();
+                        this.handleGridReplaced();
+                        this.logic.newGame();
+                    }
                     return;
                 }
 
@@ -2084,7 +2206,7 @@
                 this.hideBomb();
                 const posX = this.boardOffsetX + x * (this.cellSize + this.gap) + this.cellSize / 2;
                 const posY = this.boardOffsetY + y * (this.cellSize + this.gap) + this.cellSize / 2;
-                this.bombSprite = this.add.image(posX, posY, 'tile-bomb');
+                this.bombSprite = this.add.image(posX, posY, this.tileKey('bomb'));
                 this.bombSprite.setDepth(3);
                 this.bombSprite.setAlpha(0.9);
                 // Pulsing animation
@@ -2134,7 +2256,7 @@
                 // Flash the bomb sprite before hiding
                 const posX = this.boardOffsetX + x * (this.cellSize + this.gap) + this.cellSize / 2;
                 const posY = this.boardOffsetY + y * (this.cellSize + this.gap) + this.cellSize / 2;
-                const flash = this.add.image(posX, posY, 'tile-bomb');
+                const flash = this.add.image(posX, posY, this.tileKey('bomb'));
                 flash.setDepth(4);
                 flash.setScale(0.5);
                 this.tweens.add({
@@ -2157,12 +2279,17 @@
             }
 
             // Called once (and on resize). Draws the static background texture.
+            // Baked at device-pixel resolution (same pattern as tiles) so the grid lines
+            // stay crisp at 100–300% scaling; the cell radius is proportional so cells
+            // don't turn into circles when the CSS-px cell shrinks at high dpr.
             createBackgroundGrid() {
+                const dpr = Math.min(window.devicePixelRatio || 1, 3);
                 const gap = this.gap;
                 const boardWidth = this.cellSize * BOARD_WIDTH + (BOARD_WIDTH - 1) * gap;
                 const boardHeight = this.cellSize * BOARD_HEIGHT + (BOARD_HEIGHT - 1) * gap;
 
                 if (this.textures.exists('gridBg')) this.textures.remove('gridBg');
+                const radius = Math.max(1, Math.round(this.cellSize * 0.21));
                 const graphics = this.make.graphics({ x: 0, y: 0, add: false });
                 graphics.fillStyle(0x0e1118, 1);
                 graphics.fillRect(0, 0, boardWidth, boardHeight);
@@ -2171,12 +2298,24 @@
                         const px = x * (this.cellSize + gap);
                         const py = y * (this.cellSize + gap);
                         graphics.fillStyle(0x171b24, 1);
-                        graphics.fillRoundedRect(px, py, this.cellSize, this.cellSize, 8);
+                        graphics.fillRoundedRect(px, py, this.cellSize, this.cellSize, radius);
                         graphics.lineStyle(1, 0x242a37, 1);
-                        graphics.strokeRoundedRect(px, py, this.cellSize, this.cellSize, 8);
+                        graphics.strokeRoundedRect(px, py, this.cellSize, this.cellSize, radius);
                     }
                 }
-                graphics.generateTexture('gridBg', boardWidth, boardHeight);
+
+                // Render the vector grid onto a resolution-dpr RenderTexture, then register
+                // it — keeps draw() coordinates logical while the backing is dpr-crisp.
+                const rt = this.make.renderTexture({
+                    width: boardWidth, height: boardHeight, resolution: dpr
+                });
+                if (typeof rt.setResolution === 'function' && rt.resolution !== dpr) {
+                    rt.setResolution(dpr);
+                }
+                rt.draw(graphics, 0, 0);
+                rt.render();
+                rt.saveTexture('gridBg');
+                rt.destroy();
                 graphics.destroy();
 
                 if (this.bgImage) this.bgImage.destroy();
@@ -2237,11 +2376,22 @@
                 this.prevFalling = curFalling;
             }
 
+            // Texture keys are dpr-suffixed (baked at device-pixel resolution), so every
+            // consumer must ask for the current-dpr variant.
+            tileKey(val) {
+                const dpr = Math.min(window.devicePixelRatio || 1, 3);
+                if (val === 'bomb') return `tile-bomb@${dpr}`;
+                const v = (TILE_COLORS[val] || val <= 32768) ? val : 32768;
+                return `tile-${v}@${dpr}`;
+            }
+
             drawTile(x, y, value, isFalling = false, keyPrefix = '') {
                 const posX = this.boardOffsetX + x * (this.cellSize + this.gap);
                 const posY = this.boardOffsetY + y * (this.cellSize + this.gap);
 
-                const texName = `tile-${TILE_COLORS[value] ? value : 4096}`;  // fallback for values beyond 4096
+                // L8: use the tile texture matching the value when we built one
+                // (values up to 32768), else fall back to the largest texture.
+                const texName = this.tileKey(value);
 
                 const img = this.add.image(
                     posX + this.cellSize / 2,
@@ -2343,14 +2493,19 @@
 
         // ========== Phaser Config ==========
         (function () {
-            // Read actual rendered cell size the same way the original does:
-            // inject a temporary element, measure it, then remove it.
+            // Read actual rendered cell/gap size via hidden probe elements.
+            // getBoundingClientRect() returns FRACTIONAL px (offsetWidth is
+            // integer-truncated — at 300% scaling that shrank the canvas ~3%).
             const probe = document.createElement('div');
             probe.style.cssText = 'position:absolute;visibility:hidden;width:var(--cell);height:var(--cell)';
             document.body.appendChild(probe);
-            const cell = probe.offsetWidth || 40;
-            const gap = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--gap')) || 4;
+            const cell = Math.round(probe.getBoundingClientRect().width * 1000) / 1000 || 40;
+            const gapProbe = document.createElement('div');
+            gapProbe.style.cssText = 'position:absolute;visibility:hidden;width:var(--gap);height:0';
+            document.body.appendChild(gapProbe);
+            const gap = Math.round(gapProbe.getBoundingClientRect().width * 1000) / 1000 || 4;
             document.body.removeChild(probe);
+            document.body.removeChild(gapProbe);
 
             Gravity2048Scene.cellSize = cell;
             Gravity2048Scene.gap = gap;
@@ -2359,7 +2514,7 @@
         })();
 
         const config = {
-            type: Phaser.AUTO,
+            type: Phaser.CANVAS,
             parent: 'game',
             width: Gravity2048Scene.boardWidth,
             height: Gravity2048Scene.boardHeight,
@@ -2372,34 +2527,121 @@
         };
 
         const game = new Phaser.Game(config);
+        window.__game = game; // TEMP diagnostic hook (removed after drift fix)
 
-        function restartGame() {
+        // Button listeners registered immediately (before any code that can throw)
+        document.getElementById('restart').addEventListener('click', () => {
             document.getElementById('gameover').classList.remove('show');
             const titleBox = document.getElementById('titleDisplay');
             titleBox.classList.remove('show-msg');
             const scene = game.scene.scenes[0];
             scene.hideBomb();
-            scene.handleGridReplaced();  // clear any existing sprites and diff cache
+            scene.handleGridReplaced();
             scene.logic.newGame();
-        }
+        });
+        document.getElementById('restartOverlay').addEventListener('click', () => {
+            document.getElementById('gameover').classList.remove('show');
+            const titleBox = document.getElementById('titleDisplay');
+            titleBox.classList.remove('show-msg');
+            const scene = game.scene.scenes[0];
+            scene.hideBomb();
+            scene.handleGridReplaced();
+            scene.logic.newGame();
+        });
+        document.getElementById('resumeBtn').addEventListener('click', () => {
+            const scene = game.scene.scenes[0];
+            if (scene) scene.togglePause();
+        });
 
-        document.getElementById('restart').addEventListener('click', restartGame);
-        document.getElementById('restartOverlay').addEventListener('click', restartGame);
-        document.getElementById('resumeBtn').addEventListener('click', () => game.scene.scenes[0].togglePause());
+        // High-DPI: make the canvas backing store logicalSize × dpr while the
+        // CSS size stays logicalSize.
+        //
+        // Phaser 4's ScaleManager sets canvas.width to the LOGICAL size and never
+        // multiplies by devicePixelRatio, so on a dpr=2/3 screen the browser
+        // upscales the whole canvas → blurry tiles. We supersample the GL backing
+        // store through ScaleManager (which handles GL context loss / texture
+        // re-upload properly) and zoom the camera by dpr so the logical world
+        // fills the supersampled canvas:
+        //     backing store = logical × dpr   (crisp)
+        //     CSS size      = logical          (correct on-screen size)
+        //     camera zoom   = dpr              (world coords = logical px)
+        //     pointer math  = worldX / worldY  (camera-unzoomed)
+        function applyHiDPI() {
+            const dpr = Math.min(window.devicePixelRatio || 1, 3);
+            const W = Gravity2048Scene.boardWidth;
+            const H = Gravity2048Scene.boardHeight;
+            // Round the backing store to INTEGER device pixels. A fractional
+            // W*dpr (e.g. 305.4) is floored by the browser to 305, making the
+            // backing/CSS ratio 305/152.7 = 1.997 instead of exactly 2 → the
+            // browser resamples by 0.3% → soft. With intPx the ratio is exactly
+            // dpr → 1:1 device-pixel mapping → crisp.
+            const Wpx = Math.round(W * dpr);
+            const Hpx = Math.round(H * dpr);
+            const canvas = game.canvas;
+            // Sync the ScaleManager: set its baseSize + canvas to the
+            // supersampled size (Wpx x Hpx). Without this, checkSize() →
+            // refresh() resets canvas.width back to the logical size every
+            // frame, undoing any direct canvas.width assignment.
+            game.scale.resize(Wpx, Hpx);
+            // Override the display size + CSS to the LOGICAL size (W x H) so
+            // the canvas renders at W x H CSS px on screen. checkSize() compares
+            // canvas.clientWidth to displaySize — both are now W, so it won
+            // trigger a refresh.
+            game.scale.displaySize.width = W;
+            game.scale.displaySize.height = H;
+            canvas.style.width = W + 'px';
+            canvas.style.height = H + 'px';
+            // Give .board-wrap an explicit size matching the canvas + its own
+            // padding, so the frame fits the window exactly (no overflow, no
+            // sub-pixel drift between CSS and backing store).
+            const boardWrap = document.querySelector('.board-wrap');
+            if (boardWrap) {
+                const pad = 9 / dpr;   // CSS px, matches calc(9 * var(--u))
+                boardWrap.style.width = (W + pad * 2) + 'px';
+                boardWrap.style.height = (H + pad * 2) + 'px';
+            }
+            // Zoom the camera by dpr so the logical world (W×H) fills the
+            // supersampled canvas (Wpx×Hpx). Pointer math must use
+            // pointer.worldX/worldY (camera-unzoomed) from this point on.
+            const scene = game.scene.scenes[0];
+            if (scene) {
+                const cam = scene.cameras.main;
+                // Zoom must scale from the top-left corner (0,0), not the
+                // default center origin (0.5,0.5). With a center origin the
+                // transform gains a net translation of origin×(1−zoom):
+                // zooming in pushes the board top-left, zooming out
+                // bottom-right — the observed drift. Origin (0,0) makes the
+                // camera matrix a pure scale about (0,0).
+                cam.setOrigin(0, 0);
+                cam.setZoom(dpr);
+                cam.setScroll(0, 0);   // board is at (0,0); no offset needed
+            }
+        }
 
         // ========== Responsive Resize Handling ==========
         let resizeTimer = null;
+        // Track the DPR we last built textures for: a browser-zoom / UI-scaling change
+        // alters devicePixelRatio, which rescales the tile fonts (and --cell in CSS px)
+        // even when the logical cell size stays the same → textures must be rebuilt.
+        let lastDpr = window.devicePixelRatio || 1;
 
         function measureCellAndGap() {
+            // getBoundingClientRect() = fractional px; offsetWidth truncates to integers
+            // and shrank the canvas ~3% at 300% scaling.
             const probe = document.createElement('div');
             probe.style.cssText =
                 'position:absolute;visibility:hidden;width:var(--cell);height:var(--cell);';
             document.body.appendChild(probe);
-            const cell = probe.offsetWidth || 40;
-            const gap = parseInt(
-                getComputedStyle(document.documentElement).getPropertyValue('--gap'), 10
-            ) || 4;
+            const cell = Math.round(probe.getBoundingClientRect().width * 1000) / 1000 || 40;
+            // --gap is a calc()/var() expression (UI-zoom aware), so read it via a probe
+            // too — parseInt(getComputedStyle().getPropertyValue('--gap')) would be NaN.
+            const gapProbe = document.createElement('div');
+            gapProbe.style.cssText =
+                'position:absolute;visibility:hidden;width:var(--gap);height:0;';
+            document.body.appendChild(gapProbe);
+            const gap = Math.round(gapProbe.getBoundingClientRect().width * 1000) / 1000 || 4;
             document.body.removeChild(probe);
+            document.body.removeChild(gapProbe);
             return { cell, gap };
         }
 
@@ -2409,10 +2651,12 @@
             const newBoardW = cell * BOARD_WIDTH + (BOARD_WIDTH - 1) * gap;
             const newBoardH = cell * BOARD_HEIGHT + (BOARD_HEIGHT - 1) * gap;
 
-            // Bail out if nothing actually changed
+            // Bail out if nothing actually changed (cell size AND dpr). A dpr change alone
+            // rescales fonts, so it must force a rebuild too.
             const scene = game.scene.scenes[0];
+            const dpr = window.devicePixelRatio || 1;
             if (!scene) return;
-            if (cell === scene.cellSize && gap === scene.gap) return;
+            if (cell === scene.cellSize && gap === scene.gap && dpr === lastDpr) return;
 
             // Update static + instance properties
             Gravity2048Scene.cellSize = cell;
@@ -2422,15 +2666,19 @@
             scene.cellSize = cell;
             scene.gap = gap;
 
-            // Resize the Phaser canvas
-            game.scale.resize(newBoardW, newBoardH);
+            // Resize the Phaser canvas to the supersampled size (logical × dpr)
+            // and re-apply camera zoom + CSS.
+            applyHiDPI();
 
-            // Invalidate the cached grid background so it regenerates at the new size
+            // Canvas renderer: no GL context to lose, so rebuild + render
+            // synchronously — textures are immediately available.
             scene.createBackgroundGrid();
             scene.buildTileTextures();
             scene.buildBombTexture();
             scene.hideBomb();
-            // Reset diff state so next render redraws everything
+            if (scene.logic.bombActive) {
+                scene.showBombAt(scene.logic.bombX, scene.logic.bombY);
+            }
             scene.tweens.killAll();
             Object.values(scene.sprites).forEach(s => {
                 if (!s.destroyed) {
@@ -2441,9 +2689,9 @@
             scene.sprites = {};
             scene.prevGrid = null;
             scene.prevFalling = [];
-
-            // Full re-render (repositions every tile at the new cell size)
             scene.render();
+
+            lastDpr = dpr;
         }
 
         const ro = new ResizeObserver(() => {
