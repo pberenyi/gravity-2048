@@ -2092,14 +2092,24 @@
                 this.scene = new THREE.Scene();
                 this.scene.background = new THREE.Color(0x0e1118);
 
-                // Ortho camera in PIXEL units, y-UP world. Phaser's y-down board
-                // coordinates are flipped in _cellCenter()/screenToCell().
-                // The camera is TILTED slightly (top-down + from the left): that
-                // is what makes the cubes read as 3D — top and side faces become
-                // visible and catch the key light. A straight-on ortho camera
-                // shows exactly one flat face per cube (no 3D look at all).
-                this.camDir = new THREE.Vector3(0.18, 0.30, 1).normalize();
-                this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 4000);
+                // Blocky-Dungeon look: the whole board lives in a group tilted
+                // BACKWARDS by θ around its bottom edge, while the camera stays
+                // nearly level (φ < θ). That is what makes the TOP rows recede
+                // and shrink (farther away). An elevated camera alone does the
+                // opposite — the bottom rows would recede instead.
+                // All board content (grid, tiles, bomb, flash) is parented to
+                // boardGroup; its local coords stay plain board pixels, so
+                // _cellCenter()/drawTile keep working unchanged. Phaser's y-down
+                // board coordinates are still flipped in screenToCell().
+                this.boardTilt = 24 * Math.PI / 180;
+                this.boardGroup = new THREE.Group();
+                this.boardGroup.rotation.x = -this.boardTilt;
+                this.scene.add(this.boardGroup);
+
+                this.camDir = new THREE.Vector3(0, Math.sin(8 * Math.PI / 180), Math.cos(8 * Math.PI / 180));
+                this.camera = new THREE.PerspectiveCamera(32, 1, 200, 12000);
+                this._raycaster = new THREE.Raycaster();
+                this._boardPlane = new THREE.Plane();
                 this.applyCamera();
 
                 this.scene.add(new THREE.AmbientLight(0xffffff, 0.5));
@@ -2279,41 +2289,59 @@
 
             applyCamera() {
                 const W = this.boardWidth, H = this.boardHeight;
-                const cx = W / 2, cy = H / 2;
-                const dist = 1200;
-                this.camera.position.set(
-                    cx + this.camDir.x * dist,
-                    cy + this.camDir.y * dist,
-                    this.camDir.z * dist);
-                this.camera.lookAt(cx, cy, 0);
-                // Small margin so the tilted top/side faces don't clip at the edges.
-                const vw = W * 1.08, vh = H * 1.10;
-                this.camera.left = -vw / 2;
-                this.camera.right = vw / 2;
-                this.camera.top = vh / 2;
-                this.camera.bottom = -vh / 2;
-                this.camera.updateProjectionMatrix();
+                const th = this.boardTilt;
+                const sinT = Math.sin(th), cosT = Math.cos(th);
+                // Board-local -> world: the boardGroup's rotation.x = -θ about
+                // its bottom edge (board-local y = 0 stays put, the top leans
+                // back into -z).
+                const toWorld = (x, y, z) => new THREE.Vector3(
+                    x, y * cosT + z * sinT, -y * sinT + z * cosT);
+                const center = toWorld(W / 2, H / 2, 0);
+                this.camera.aspect = W / H;
+                // Fit the camera distance so the whole receding board fills ~94%
+                // of the frame: project the TILTED board corners (and the
+                // tile-front plane), then scale the distance until the largest
+                // NDC extent sits at 0.94. Converges in a few iterations.
+                const pts = [];
+                for (const [ex, ey] of [[0, 0], [W, 0], [0, H], [W, H]])
+                    for (const ez of [0, this.cellSize * 0.45])
+                        pts.push(toWorld(ex, ey, ez));
+                const v = new THREE.Vector3();
+                let dist = H * 1.8;
+                for (let i = 0; i < 12; i++) {
+                    this.camera.position.copy(center).addScaledVector(this.camDir, dist);
+                    this.camera.lookAt(center);
+                    this.camera.updateProjectionMatrix();
+                    this.camera.updateMatrixWorld(true);
+                    let maxR = 0;
+                    for (const p of pts) {
+                        v.copy(p).project(this.camera);
+                        maxR = Math.max(maxR, Math.abs(v.x), Math.abs(v.y));
+                    }
+                    if (maxR < 1e-6) break;
+                    dist *= maxR / 0.94;
+                }
+                // Pointer picking plane = the tilted board front face.
+                this._boardPlane.setFromNormalAndCoplanarPoint(
+                    new THREE.Vector3(0, sinT, cosT), new THREE.Vector3(W / 2, 0, 0));
             }
 
             screenToCell(px, py) {
-                // Unproject a CSS-px screen point onto the board plane (z=0),
-                // then convert world y back to phaser's y-down cell coords.
-                // ORTHO rays are PARALLEL to the view direction (camDir) — they
-                // do NOT pass through the camera position (that perspective-style
-                // ray is only correct at the board centre and drifts up to several
-                // cells near the corners). Walk along -camDir from the
-                // unprojected point instead.
+                // Raycast the pointer through the perspective camera onto the
+                // TILTED board plane, then convert the world hit back to
+                // board-local pixels (invert the backwards tilt) and from there
+                // to phaser's y-down cell coords. (With perspective, rays really
+                // do pass through the camera position — a plain raycast is exact.)
                 const W = this.boardWidth, H = this.boardHeight;
-                const p = new THREE.Vector3(
+                this._raycaster.setFromCamera(new THREE.Vector2(
                     (px / W) * 2 - 1,
-                    1 - (py / H) * 2,
-                    0.5).unproject(this.camera);
-                const dir = this.camDir;
-                const s = p.z / dir.z;
-                const wx = p.x - s * dir.x;
-                const wy = p.y - s * dir.y;
+                    1 - (py / H) * 2), this.camera);
+                const hit = new THREE.Vector3();
+                if (!this._raycaster.ray.intersectPlane(this._boardPlane, hit)) return [-1, -1];
+                const th = this.boardTilt;
+                const ly = hit.y * Math.cos(th) - hit.z * Math.sin(th);
                 const pitch = this.cellSize + this.gap;
-                return [Math.floor(wx / pitch), Math.floor((H - wy) / pitch)];
+                return [Math.floor(hit.x / pitch), Math.floor((H - ly) / pitch)];
             }
 
             // ----------------------------------------------
@@ -2321,7 +2349,7 @@
             // ----------------------------------------------
             createBackgroundGrid() {
                 if (this.gridMesh) {
-                    this.scene.remove(this.gridMesh);
+                    this.boardGroup.remove(this.gridMesh);
                     this.gridMesh.material.map.dispose();
                     this.gridMesh.material.dispose();
                     this.gridMesh.geometry.dispose();
@@ -2354,8 +2382,10 @@
                 this.gridMesh = new THREE.Mesh(
                     new THREE.PlaneGeometry(W, H),
                     new THREE.MeshBasicMaterial({ map: tex }));
-                this.gridMesh.position.set(W / 2, H / 2, -30);
-                this.scene.add(this.gridMesh);
+                // Sit the grid just behind the tile backs so cubes visually
+                // stand ON the board plane.
+                this.gridMesh.position.set(W / 2, H / 2, -(this.cellSize * 0.45 + 1));
+                this.boardGroup.add(this.gridMesh);
             }
 
             // ----------------------------------------------
@@ -2365,7 +2395,7 @@
                 const s = this.sprites[key];
                 if (!s) return;
                 killTweensOf(s);
-                this.scene.remove(s);
+                this.boardGroup.remove(s);
                 delete this.sprites[key];
             }
 
@@ -2420,7 +2450,7 @@
                 g.traverse(n => { if (n.isMesh) n.material = n.material.clone(); });
                 if (isFalling) setGroupOpacity(g, 0.8);
                 g.position.set(posX, posY, isFalling ? 4 : 0);
-                this.scene.add(g);
+                this.boardGroup.add(g);
                 this.sprites[`${keyPrefix}${x},${y}`] = g;
             }
 
@@ -2452,7 +2482,7 @@
                             duration: ANIMATION_TIMINGS.CLEAR,
                             ease: Ease.quadIn,
                             onComplete: () => {
-                                this.scene.remove(img);
+                                this.boardGroup.remove(img);
                                 delete this.sprites[key];
                             }
                         });
@@ -2467,7 +2497,7 @@
 
                 // Remove every tracked group (board + falling).
                 for (const key of Object.keys(this.sprites)) {
-                    this.scene.remove(this.sprites[key]);
+                    this.boardGroup.remove(this.sprites[key]);
                     delete this.sprites[key];
                 }
 
@@ -2511,7 +2541,7 @@
                 const g = this._buildBombVisual();
                 g.position.set(posX, posY, 8);
                 setGroupOpacity(g, 0.9);
-                this.scene.add(g);
+                this.boardGroup.add(g);
                 this.bombGroup = g;
                 // Pulsing animation
                 addTween({
@@ -2539,7 +2569,7 @@
             hideBomb() {
                 if (this.bombGroup) {
                     killTweensOf(this.bombGroup);
-                    this.scene.remove(this.bombGroup);
+                    this.boardGroup.remove(this.bombGroup);
                 }
                 this.bombGroup = null;
             }
@@ -2549,12 +2579,12 @@
                 const flash = this._buildBombVisual();
                 flash.position.set(posX, posY, 12);
                 flash.scale.setScalar(0.5);
-                this.scene.add(flash);
+                this.boardGroup.add(flash);
                 addTween({
                     target: flash, to: { scale: 3, opacity: 0 },
                     duration: ANIMATION_TIMINGS.BOMB_EXPLODE,
                     ease: Ease.quadOut,
-                    onComplete: () => this.scene.remove(flash)
+                    onComplete: () => this.boardGroup.remove(flash)
                 });
             }
 
