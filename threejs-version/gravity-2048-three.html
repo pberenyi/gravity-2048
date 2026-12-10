@@ -35,10 +35,6 @@
                     '.layout { gap: calc(10 * var(--u)); }',
                     '.side { width: calc(150 * var(--u)); padding: calc(12 * var(--u)); }',
                     '.side h2 { font-size: calc(13 * var(--u)); }',
-                    '.title-box h1 { font-size: calc(22 * var(--u)); }',
-                    '.title-box .subtitle { font-size: calc(11 * var(--u)); }',
-                    '.title-box .msg-text { font-size: calc(12 * var(--u)); }',
-                    '.title-box.show-msg .msg-text { font-size: calc(17 * var(--u)); }',
                     '.stats { gap: calc(6 * var(--u)); }',
                     '.stat { padding: calc(7 * var(--u)) calc(10 * var(--u)); }',
                     '.stat strong { font-size: calc(18 * var(--u)); }',
@@ -50,20 +46,15 @@
                     '.bomb-counter .bomb-count { font-size: calc(16 * var(--u)); }'
                 ]],
                 ['max-width', 520, [
-                    ':root { --gap: calc(3 * var(--u)); --cell: clamp(calc(20 * var(--u)), calc((100dvh - 120 * var(--u) - 19 * var(--gap)) / 20), calc(48 * var(--u))); }',
+                    ':root { --gap: calc(3 * var(--u)); --cell: clamp(calc(20 * var(--u)), calc((100dvh - 64 * var(--u) - 19 * var(--gap)) / 20), calc(48 * var(--u))); }',
                     'body { padding: calc(10 * var(--u)); }',
                     '.layout { flex-direction: column; align-items: center; }',
                     '.side { width: min(100%, calc(280 * var(--u))); }',
                     '.stat small { font-size: calc(10 * var(--u)); }'
                 ]],
                 ['max-height', 500, [
-                    ':root { --cell: clamp(calc(18 * var(--u)), calc((100dvh - 80 * var(--u) - 19 * var(--gap)) / 20), calc(40 * var(--u))); }',
+                    ':root { --cell: clamp(calc(18 * var(--u)), calc((100dvh - 40 * var(--u) - 19 * var(--gap)) / 20), calc(40 * var(--u))); }',
                     'body { padding: calc(8 * var(--u)); }',
-                    'header { margin-bottom: calc(8 * var(--u)); }',
-                    '.title-box h1 { font-size: calc(20 * var(--u)); }',
-                    '.title-box .subtitle { font-size: calc(11 * var(--u)); }',
-                    '.title-box .msg-text { font-size: calc(11 * var(--u)); }',
-                    '.title-box.show-msg .msg-text { font-size: calc(15 * var(--u)); }',
                     '.stat { padding: calc(5 * var(--u)) calc(10 * var(--u)); }',
                     '.stat strong { font-size: calc(16 * var(--u)); }'
                 ]]
@@ -103,7 +94,7 @@
             --gap: calc(4 * var(--u));
             --side-w: clamp(calc(150 * var(--u)), 20vw, calc(210 * var(--u)));   /* side panel width — scales with viewport */
             --cell: clamp(calc(18 * var(--u)),
-                min(calc((100dvh - 158 * var(--u) - 19 * var(--gap)) / 20),
+                min(calc((100dvh - 88 * var(--u) - 19 * var(--gap)) / 20),
                     calc((100vw - var(--side-w) - 72 * var(--u)) / 10)),
                 calc(64 * var(--u)));
             --board-w: 10;
@@ -136,19 +127,6 @@
             width: min(calc(920 * var(--u)), 100%);
         }
 
-        header {
-            display: flex;
-            justify-content: center;
-            align-items: end;
-            gap: calc(20 * var(--u));
-            margin-bottom: calc(8 * var(--u));
-        }
-
-        h1 {
-            font-size: calc(30 * var(--u));
-            letter-spacing: -.03em;
-        }
-
         .stats {
             display: flex;
             flex-direction: column;
@@ -178,14 +156,21 @@
             margin-top: calc(2 * var(--u));
         }
 
-        /* ---- Pinball-style title / message display ---- */
+        /* ---- Arcade-style marquee: the title / message panel floats in the
+           empty band the tilted board leaves at the top of the canvas. It is
+           sized in --cell units and vertically positioned at runtime
+           (layoutBoardWrap) so it always sits centred in that band. ---- */
         .title-box {
-            position: relative;
+            position: absolute;
+            left: 50%;
+            top: calc(50 * var(--u));
+            transform: translate(-50%, -50%);
+            z-index: 4;
             background: var(--panel);
             border: 1px solid #303747;
-            border-radius: calc(12 * var(--u));
-            padding: calc(10 * var(--u)) calc(20 * var(--u));
-            min-height: calc(58 * var(--u));
+            border-radius: calc(0.3 * var(--cell));
+            padding: calc(0.22 * var(--cell)) calc(0.5 * var(--cell));
+            min-height: calc(1.45 * var(--cell));
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -196,7 +181,7 @@
         }
 
         .title-box h1 {
-            font-size: calc(28 * var(--u));
+            font-size: calc(0.7 * var(--cell));
             letter-spacing: -.03em;
             margin: 0;
             transition: opacity 0.25s ease;
@@ -204,8 +189,8 @@
 
         .title-box .subtitle {
             color: var(--muted);
-            font-size: calc(13 * var(--u));
-            margin-top: calc(2 * var(--u));
+            font-size: calc(0.32 * var(--cell));
+            margin-top: calc(0.06 * var(--cell));
             transition: opacity 0.25s ease;
         }
 
@@ -215,9 +200,9 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            padding: 0 calc(12 * var(--u));
+            padding: 0 calc(0.3 * var(--cell));
             font-weight: 700;
-            font-size: calc(15 * var(--u));
+            font-size: calc(0.38 * var(--cell));
             color: var(--accent);
             text-align: center;
             opacity: 0;
@@ -227,7 +212,7 @@
 
         /* ---- Make cascade / event messages more visible ---- */
         .title-box.show-msg .msg-text {
-            font-size: calc(22 * var(--u));
+            font-size: calc(0.55 * var(--cell));
             color: #ffffff;
             text-shadow:
                 0 0 calc(12 * var(--u)) var(--accent),
@@ -235,7 +220,7 @@
                 0 0 calc(48 * var(--u)) rgba(125, 211, 252, 0.6);
             animation: msgPop 0.35s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
             background: rgba(125, 211, 252, 0.10);
-            border-radius: calc(8 * var(--u));
+            border-radius: calc(0.2 * var(--cell));
             opacity: 1;
         }
 
@@ -539,17 +524,14 @@
 
 <body>
     <div class="app">
-        <header>
-            <div class="title-box" id="titleDisplay">
-                <h1>Gravity 2048</h1>
-                <div class="subtitle">Tetris gravity 2048 merging</div>
-                <div class="msg-text" id="msgText"></div>
-            </div>
-        </header>
-
         <div class="layout">
             <div>
                 <div class="board-wrap">
+                    <div class="title-box" id="titleDisplay">
+                        <h1>Gravity 2048</h1>
+                        <div class="subtitle">Tetris gravity 2048 merging</div>
+                        <div class="msg-text" id="msgText"></div>
+                    </div>
                     <div id="game"></div>
                     <div class="overlay" id="gameover">
                         <div>
@@ -2324,6 +2306,15 @@
                 // Pointer picking plane = the tilted board front face.
                 this._boardPlane.setFromNormalAndCoplanarPoint(
                     new THREE.Vector3(0, sinT, cosT), new THREE.Vector3(W / 2, 0, 0));
+                // Height of the empty band the tilted board leaves at the top
+                // of the canvas — the marquee (title / messages) is centred
+                // there by layoutBoardWrap().
+                let maxNdcY = -Infinity;
+                for (const p of pts) {
+                    v.copy(p).project(this.camera);
+                    maxNdcY = Math.max(maxNdcY, v.y);
+                }
+                this.titleBand = (1 - maxNdcY) / 2 * H;
             }
 
             screenToCell(px, py) {
@@ -2949,6 +2940,15 @@
                 const pad = 9 / (window.devicePixelRatio || 1);
                 boardWrap.style.width = (this.boardWidth + pad * 2) + 'px';
                 boardWrap.style.height = (this.boardHeight + pad * 2) + 'px';
+                // Centre the marquee (title / messages) in the empty band the
+                // tilted board leaves at the top of the canvas. The band is
+                // measured in canvas px by applyCamera(); the canvas starts one
+                // --u-based padding below the board-wrap's inner edge.
+                const titleBox = document.getElementById('titleDisplay');
+                if (titleBox && this.titleBand !== undefined) {
+                    titleBox.style.top =
+                        `calc(${(this.titleBand / 2).toFixed(2)}px + 9 * var(--u))`;
+                }
             }
 
             handleResize() {
