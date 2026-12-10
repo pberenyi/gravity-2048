@@ -1,0 +1,3061 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Gravity 2048 — Three.js Version</title>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+            }
+        }
+    </script>
+    <script>
+        // UI-zoom (devicePixelRatio) compensation: --u = ONE PHYSICAL pixel expressed in
+        // CSS px (1/dpr). Fixed lengths are written as calc(N * var(--u)) so their PHYSICAL
+        // size is constant at any browser zoom / UI scaling level, keeping proportions.
+        // Viewport units (100dvh/vw, 20vw, %) stay raw — they are already zoom-proportional.
+        (function () {
+            function syncU() {
+                var dpr = window.devicePixelRatio || 1;
+                document.documentElement.style.setProperty('--u', (1 / dpr) + 'px');
+                syncMedia();
+            }
+            // Responsive @media blocks with dpr-compensated thresholds.
+            // A raw CSS-px threshold (e.g. 500px) is compared against viewport
+            // units (100dvh) which are ALSO CSS px — so at 300% scaling
+            // 100dvh≈360px < 500 and the block wrongly fired. Dividing the
+            // threshold by dpr makes the PHYSICAL breakpoint constant
+            // (500 physical px = 250 CSS px at 200%).
+            var MQ_BODIES = [
+                ['max-width', 720, [
+                    '.layout { gap: calc(10 * var(--u)); }',
+                    '.side { width: calc(150 * var(--u)); padding: calc(12 * var(--u)); }',
+                    '.side h2 { font-size: calc(13 * var(--u)); }',
+                    '.stats { gap: calc(6 * var(--u)); }',
+                    '.stat { padding: calc(7 * var(--u)) calc(10 * var(--u)); }',
+                    '.stat strong { font-size: calc(18 * var(--u)); }',
+                    '.next { height: calc(80 * var(--u)); gap: calc(4 * var(--u)); }',
+                    '.next-block { grid-template-columns: repeat(4, calc(14 * var(--u))); grid-template-rows: repeat(2, calc(14 * var(--u))); }',
+                    '.preview-cell { width: calc(14 * var(--u)); height: calc(14 * var(--u)); }',
+                    '.preview-value { font-size: calc(13 * var(--u)); }',
+                    '.bomb-counter .bomb-icon { font-size: calc(20 * var(--u)); }',
+                    '.bomb-counter .bomb-count { font-size: calc(16 * var(--u)); }'
+                ]],
+                ['max-width', 520, [
+                    ':root { --gap: calc(3 * var(--u)); --cell: clamp(calc(20 * var(--u)), calc((100dvh - 64 * var(--u) - 19 * var(--gap)) / 20), calc(48 * var(--u))); }',
+                    'body { padding: calc(10 * var(--u)); }',
+                    '.layout { flex-direction: column; align-items: center; }',
+                    '.side { width: min(100%, calc(280 * var(--u))); }',
+                    '.stat small { font-size: calc(10 * var(--u)); }'
+                ]],
+                ['max-height', 500, [
+                    ':root { --cell: clamp(calc(18 * var(--u)), calc((100dvh - 40 * var(--u) - 19 * var(--gap)) / 20), calc(40 * var(--u))); }',
+                    'body { padding: calc(8 * var(--u)); }',
+                    '.stat { padding: calc(5 * var(--u)) calc(10 * var(--u)); }',
+                    '.stat strong { font-size: calc(16 * var(--u)); }'
+                ]]
+            ];
+            function syncMedia() {
+                var dpr = window.devicePixelRatio || 1;
+                var css = '';
+                for (var i = 0; i < MQ_BODIES.length; i++) {
+                    var b = MQ_BODIES[i];
+                    css += '@media (' + b[0] + ': ' + (b[1] / dpr) + 'px) {\n';
+                    for (var j = 0; j < b[2].length; j++) css += b[2][j] + '\n';
+                    css += '}\n';
+                }
+                var el = document.getElementById('mq-responsive');
+                if (!el) {
+                    el = document.createElement('style');
+                    el.id = 'mq-responsive';
+                    document.head.appendChild(el);
+                }
+                if (el.textContent !== css) el.textContent = css;
+            }
+            function onResolutionChange() {
+                // Re-arm for the new resolution: 'change' fires when zoom/OS scaling alters dpr.
+                var mql = matchMedia('(resolution: ' + ((window.devicePixelRatio || 1) * 96) + 'dppx)');
+                mql.addEventListener('change', onResolutionChange);
+                syncU();
+            }
+            syncU();
+            onResolutionChange();
+            window.addEventListener('resize', syncU);
+            if (window.visualViewport) window.visualViewport.addEventListener('resize', syncU);
+        })();
+    </script>
+    <style>
+        :root {
+            --u: 1px;   /* fallback; the head script sets this to (1/devicePixelRatio)px */
+            --gap: calc(4 * var(--u));
+            --side-w: clamp(calc(150 * var(--u)), 20vw, calc(210 * var(--u)));   /* side panel width — scales with viewport */
+            --cell: clamp(calc(18 * var(--u)),
+                min(calc((100dvh - 88 * var(--u) - 19 * var(--gap)) / 20),
+                    calc((100vw - var(--side-w) - 72 * var(--u)) / 10)),
+                calc(64 * var(--u)));
+            --board-w: 10;
+            --board-h: 20;
+            --bg: #11131a;
+            --panel: #1b1f2a;
+            --text: #f4f5f7;
+            --muted: #aeb4c2;
+            --accent: #7dd3fc;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            min-height: 100dvh;
+            overflow-x: hidden;
+            background: radial-gradient(circle at 50% 0%, #252b3a 0, var(--bg) 52%);
+            color: var(--text);
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            display: flex;
+            justify-content: center;
+            padding: calc(24 * var(--u));
+        }
+
+        .app {
+            width: min(calc(920 * var(--u)), 100%);
+        }
+
+        .stats {
+            display: flex;
+            flex-direction: column;
+            gap: calc(8 * var(--u));
+            margin-bottom: calc(15 * var(--u));
+        }
+
+        .stat {
+            background: var(--panel);
+            border: 1px solid #303747;
+            border-radius: calc(12 * var(--u));
+            padding: calc(9 * var(--u)) calc(14 * var(--u));
+            text-align: center;
+        }
+
+        .stat small {
+            display: block;
+            color: var(--muted);
+            font-size: calc(11 * var(--u));
+            text-transform: uppercase;
+            letter-spacing: .08em;
+        }
+
+        .stat strong {
+            display: block;
+            font-size: calc(22 * var(--u));
+            margin-top: calc(2 * var(--u));
+        }
+
+        /* ---- Arcade-style marquee: the title / message panel floats in the
+           empty band the tilted board leaves at the top of the canvas. It is
+           sized in --cell units and vertically positioned at runtime
+           (layoutBoardWrap) so it always sits centred in that band. ---- */
+        .title-box {
+            position: absolute;
+            left: 50%;
+            top: calc(50 * var(--u));
+            transform: translate(-50%, -50%);
+            z-index: 4;
+            background:
+                linear-gradient(180deg, rgba(125, 211, 252, 0.07), rgba(125, 211, 252, 0.02)),
+                #0b0e15;
+            border: 1px solid rgba(125, 211, 252, 0.45);
+            box-shadow:
+                0 0 calc(0.35 * var(--cell)) rgba(125, 211, 252, 0.22),
+                inset 0 0 calc(0.6 * var(--cell)) rgba(125, 211, 252, 0.10);
+            border-radius: calc(0.3 * var(--cell));
+            padding: calc(0.22 * var(--cell)) calc(0.5 * var(--cell));
+            min-height: calc(1.45 * var(--cell));
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            width: calc(var(--board-w) * var(--cell) + (var(--board-w) - 1) * var(--gap));
+            max-width: 100%;
+        }
+
+        /* CRT scanline texture over the whole marquee (title + messages) */
+        .title-box::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: repeating-linear-gradient(
+                to bottom,
+                rgba(190, 230, 255, 0.05) 0 1px,
+                transparent 1px calc(0.08 * var(--cell)));
+            border-radius: inherit;
+            pointer-events: none;
+        }
+
+        .title-box h1 {
+            font-size: calc(0.7 * var(--cell));
+            letter-spacing: -.03em;
+            margin: 0;
+            transition: opacity 0.25s ease;
+            background: linear-gradient(180deg, #e0f5ff 0%, var(--accent) 55%, #3b82f6 115%);
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+            filter: drop-shadow(0 0 calc(0.12 * var(--cell)) rgba(125, 211, 252, 0.6));
+        }
+
+        .title-box .subtitle {
+            color: var(--muted);
+            font-size: calc(0.32 * var(--cell));
+            margin-top: calc(0.06 * var(--cell));
+            text-transform: uppercase;
+            letter-spacing: 0.22em;
+            transition: opacity 0.25s ease;
+        }
+
+        .title-box .msg-text {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0 calc(0.3 * var(--cell));
+            font-weight: 700;
+            font-size: calc(0.38 * var(--cell));
+            color: var(--accent);
+            text-align: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.25s ease;
+        }
+
+        /* ---- Make cascade / event messages more visible ---- */
+        .title-box.show-msg .msg-text {
+            font-size: calc(0.55 * var(--cell));
+            color: #ffffff;
+            text-shadow:
+                0 0 calc(12 * var(--u)) var(--accent),
+                0 0 calc(24 * var(--u)) var(--accent),
+                0 0 calc(48 * var(--u)) rgba(125, 211, 252, 0.6);
+            animation: msgPop 0.35s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+            background: rgba(125, 211, 252, 0.10);
+            border-radius: calc(0.2 * var(--cell));
+            opacity: 1;
+        }
+
+        @keyframes msgPop {
+            0% {
+                transform: scale(0.7);
+                opacity: 0;
+            }
+
+            60% {
+                transform: scale(1.08);
+                opacity: 1;
+            }
+
+            100% {
+                transform: scale(1);
+                opacity: 1;
+            }
+        }
+
+        .title-box.show-msg h1,
+        .title-box.show-msg .subtitle {
+            opacity: 0;
+        }
+
+        .layout {
+            display: flex;
+            justify-content: center;
+            gap: calc(22 * var(--u));
+            align-items: flex-start;
+        }
+
+        .board-wrap {
+            position: relative;
+            padding: calc(9 * var(--u));
+            background: #090b10;
+            border: 1px solid #343b4c;
+            border-radius: calc(15 * var(--u));
+            box-shadow: 0 calc(20 * var(--u)) calc(60 * var(--u)) #0008;
+        }
+
+        #game {
+            display: block;
+        }
+
+        #game canvas {
+            touch-action: none;
+        }
+
+        .side {
+            width: var(--side-w);
+            flex: 0 0 var(--side-w);
+            background: var(--panel);
+            border: 1px solid #303747;
+            border-radius: calc(15 * var(--u));
+            padding: calc(16 * var(--u));
+        }
+
+        .side h2 {
+            margin: 0 0 calc(12 * var(--u));
+            font-size: calc(15 * var(--u));
+        }
+
+        .next {
+            height: calc(100 * var(--u));
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: calc(6 * var(--u));
+            margin-bottom: calc(15 * var(--u));
+            background: #11151e;
+            border-radius: calc(10 * var(--u));
+            border: 1px solid #303747;
+        }
+
+        .next-block {
+            display: grid;
+            grid-template-columns: repeat(4, calc(18 * var(--u)));
+            grid-template-rows: repeat(2, calc(18 * var(--u)));
+            gap: calc(2 * var(--u));
+        }
+
+        .preview-cell {
+            width: calc(18 * var(--u));
+            height: calc(18 * var(--u));
+            border-radius: calc(3 * var(--u));
+            background: var(--accent);
+            box-shadow: inset 0 0 0 1px #ffffff35;
+        }
+
+        .preview-value {
+            font-size: calc(16 * var(--u));
+            font-weight: 800;
+            color: var(--accent);
+        }
+
+        .bomb-counter {
+            display: flex;
+            align-items: center;
+            gap: calc(10 * var(--u));
+            margin-bottom: calc(15 * var(--u));
+            padding: calc(10 * var(--u)) calc(12 * var(--u));
+            background: #11151e;
+            border-radius: calc(10 * var(--u));
+            border: 1px solid #303747;
+        }
+
+        .bomb-counter .bomb-icon {
+            font-size: calc(24 * var(--u));
+        }
+
+        .bomb-counter .bomb-info {
+            display: flex;
+            flex-direction: column;
+            gap: calc(1 * var(--u));
+        }
+
+        .bomb-counter .bomb-label {
+            font-size: calc(10 * var(--u));
+            color: var(--muted);
+            text-transform: uppercase;
+            letter-spacing: .08em;
+        }
+
+        .bomb-counter .bomb-count {
+            font-size: calc(20 * var(--u));
+            font-weight: 800;
+            color: #f97316;
+        }
+
+        .bomb-counter .bomb-hint {
+            font-size: calc(10 * var(--u));
+            color: var(--muted);
+            margin-top: calc(2 * var(--u));
+        }
+
+        button {
+            width: 100%;
+            border: 1px solid #3b4558;
+            background: #252b38;
+            color: var(--text);
+            border-radius: calc(9 * var(--u));
+            padding: calc(10 * var(--u));
+            cursor: pointer;
+            font-weight: 650;
+            /* Explicit size: without this buttons inherit the UA default (raw CSS px,
+               ~13.3px) which grows with browser zoom. --u keeps it physically constant. */
+            font-size: calc(14 * var(--u));
+        }
+
+        #restart {
+            margin: calc(16 * var(--u)) 0;
+        }
+
+        #themeBtn {
+            margin-bottom: calc(8 * var(--u));
+        }
+
+        button:hover {
+            background: #303849;
+        }
+
+        /* ---- Audio toggle buttons ---- */
+        .audio-row {
+            display: flex;
+            gap: calc(8 * var(--u));
+            margin-bottom: calc(12 * var(--u));
+        }
+
+        .audio-row button {
+            flex: 1;
+            padding: calc(8 * var(--u));
+            font-size: calc(13 * var(--u));
+            opacity: 0.45;
+            transition: opacity 0.2s, background 0.2s, border-color 0.2s, color 0.2s;
+        }
+
+        .audio-row button.active {
+            opacity: 1;
+            background: #033b15;
+            border-color: var(--accent);
+            color: var(--accent);
+        }
+
+        .audio-row button:hover {
+            opacity: 0.8;
+        }
+
+        .audio-row button.active:hover {
+            opacity: 1;
+            background: #35455e;
+        }
+
+        .overlay {
+            position: absolute;
+            inset: calc(9 * var(--u));
+            display: none;
+            place-items: center;
+            background: #080a0fcc;
+            border-radius: calc(10 * var(--u));
+            text-align: center;
+            z-index: 5;
+        }
+
+        .overlay.show {
+            display: grid;
+        }
+
+        .overlay h2 {
+            font-size: calc(30 * var(--u));
+            margin: 0 0 calc(6 * var(--u));
+        }
+
+        .overlay p {
+            color: var(--muted);
+            font-size: calc(16 * var(--u));
+            margin: 0 0 calc(16 * var(--u));
+        }
+
+        .overlay button {
+            width: auto;
+            padding: calc(10 * var(--u)) calc(22 * var(--u));
+        }
+
+        /* ---- Help overlay: full-screen, scrollable, readable ---- */
+        /* Deliberately NOT sized with var(--u): this is momentary reading
+           material, not part of the fixed physical-px UI. calc(N*--u) fonts
+           drop below the browser minimum-font-size clamp on high-dpr phones,
+           which is exactly what made the inline help unreadable. */
+        .help-overlay {
+            position: fixed;
+            inset: 0;
+            display: none;
+            place-items: center;
+            background: #080a0fe6;
+            z-index: 50;
+            padding: clamp(12px, 4vw, 40px);
+        }
+
+        .help-overlay.show {
+            display: grid;
+        }
+
+        .help-card {
+            background: var(--panel);
+            border: 1px solid #303747;
+            border-radius: 14px;
+            padding: clamp(16px, 3vw, 30px);
+            width: min(540px, 100%);
+            max-height: 100%;
+            overflow: auto;
+            text-align: left;
+            color: var(--muted);
+            font-size: clamp(14px, 2.5vw, 16px);
+            line-height: 1.6;
+        }
+
+        .help-card h2 {
+            color: var(--text);
+            font-size: clamp(20px, 4vw, 26px);
+            margin: 0 0 12px;
+        }
+
+        .help-card h3 {
+            color: var(--text);
+            font-size: clamp(14px, 3vw, 16px);
+            text-transform: uppercase;
+            letter-spacing: .06em;
+            margin: 16px 0 6px;
+        }
+
+        .help-card p {
+            margin: 0 0 8px;
+        }
+
+        .help-card kbd {
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: clamp(12px, 2.5vw, 14px);
+        }
+
+        .help-card button {
+            width: auto;
+            margin-top: 12px;
+            padding: 10px 22px;
+            font-size: clamp(13px, 2.5vw, 15px);
+        }
+
+        kbd {
+            background: #202633;
+            border: 1px solid #3a4354;
+            border-bottom-width: 2px;
+            border-radius: calc(5 * var(--u));
+            padding: calc(2 * var(--u)) calc(6 * var(--u));
+            color: #fff;
+        }
+
+        /* The @media (max-width / max-height) responsive blocks are generated
+           dynamically by the head script (syncMedia): their thresholds are
+           threshold/dpr CSS-px so the PHYSICAL breakpoint is constant at any
+           UI scaling. See syncMedia() in the <script> above. */
+    </style>
+</head>
+
+<body>
+    <div class="app">
+        <div class="layout">
+            <div>
+                <div class="board-wrap">
+                    <div class="title-box" id="titleDisplay">
+                        <h1>Gravity 2048</h1>
+                        <div class="subtitle">Tetris gravity 2048 merging</div>
+                        <div class="msg-text" id="msgText"></div>
+                    </div>
+                    <div id="game"></div>
+                    <div class="overlay" id="gameover">
+                        <div>
+                            <h2>Game Over</h2>
+                            <p id="finalText"></p>
+                            <button id="restartOverlay">Play again</button>
+                        </div>
+                    </div>
+                    <div class="overlay" id="paused">
+                        <div>
+                            <h2>Paused</h2>
+                            <p>Press <kbd>P</kbd> to resume</p>
+                            <button id="resumeBtn">Resume</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <aside class="side">
+                <div class="stats">
+                    <div class="stat"><small>Score</small><strong id="score">0</strong></div>
+                    <div class="stat"><small>Best</small><strong id="best">0</strong></div>
+                </div>
+                <h2>Next block</h2>
+                <div class="next">
+                    <div id="nextBlock" class="next-block"></div>
+                </div>
+                <div class="bomb-counter" id="bombCounter">
+                    <span class="bomb-icon">💣</span>
+                    <div class="bomb-info">
+                        <div class="bomb-label">Bombs</div>
+                        <div class="bomb-count" id="bombCount">0</div>
+                        <div class="bomb-hint" id="bombHint">Next: row 11</div>
+                    </div>
+                </div>
+                <div class="audio-row">
+                    <button id="sfxBtn" class="active">🔊 SFX</button>
+                    <button id="musicBtn">🎵 Music</button>
+                </div>
+                <button id="restart">New game</button>
+                <button id="themeBtn">🎨 Skin: Numbers</button>
+                <button id="helpBtn">❔ How to play</button>
+            </aside>
+        </div>
+    </div>
+    <div class="help-overlay" id="help">
+        <div class="help-card">
+            <h2>How to play</h2>
+            <h3>Keyboard</h3>
+            <p><kbd>←</kbd> <kbd>→</kbd> move &nbsp;·&nbsp; <kbd>↓</kbd> soft drop</p>
+            <p><kbd>↑</kbd> / <kbd>X</kbd> rotate CW &nbsp;·&nbsp; <kbd>Z</kbd> rotate CCW</p>
+            <p><kbd>Space</kbd> hard drop / place bomb</p>
+            <p><kbd>B</kbd> activate bomb &nbsp;·&nbsp; <kbd>Esc</kbd> cancel</p>
+            <p><kbd>R</kbd> restart &nbsp;·&nbsp; <kbd>P</kbd> pause &nbsp;·&nbsp; <kbd>H</kbd> help</p>
+            <h3>Touch / Swipe</h3>
+            <p>Swipe left / right to move, swipe down to soft drop.</p>
+            <p>Long fast swipe down = hard drop.</p>
+            <p>Swipe up = rotate CW &nbsp;·&nbsp; two-finger tap = rotate CCW.</p>
+            <p>Tap an empty cell while the bomb is active = place bomb.</p>
+            <h3>Merging</h3>
+            <p>Blocks merge only when the falling block lands on an identical value.</p>
+            <h3>Skins</h3>
+            <p>Use the 🎨 Skin button to switch tile themes (Numbers, City, Alchemy).</p>
+            <button id="helpClose">Close</button>
+        </div>
+    </div>
+
+    <script type="module">
+        // ============================================================
+        // Gravity 2048 — Three.js Version
+        // The GameLogic / ChiptuneAudio classes below are copied
+        // verbatim from the Phaser version (engine-agnostic core).
+        // Everything from "Three.js Rendering & Themes" down replaces
+        // the Phaser scene with a WebGL renderer plus a THEMES registry
+        // that decides what each merged value looks like.
+        // ============================================================
+
+        import * as THREE from 'three';
+        import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+        const BOARD_WIDTH = 10;
+        const BOARD_HEIGHT = 20;
+        const FALL_INTERVAL = 600;
+        const TOTAL_CELLS = BOARD_WIDTH * BOARD_HEIGHT;
+        const BOMB_ROW_1 = 11;  // 11th row from the bottom  → y = 9
+        const BOMB_ROW_2 = 16;  // 16th row from the bottom  → y = 4
+        const ANIMATION_TIMINGS = {
+            MERGE: 65,
+            MERGE_PAUSE: 90,
+            CLEAR: 170,
+            CLEAR_PAUSE: 110,
+            SPAWN: 130,
+            CASCADE_MESSAGE: 2500,
+            BOMB_EXPLODE: 300,
+            BOMB_PLACE: 200
+        };
+
+        const TILE_COLORS = {
+            2: 0xd9f99d,
+            4: 0xbef264,
+            8: 0xfde68a,
+            16: 0xfbbf24,
+            32: 0xfb923c,
+            64: 0xf97316,
+            128: 0xf43f5e,
+            256: 0xe879f9,
+            512: 0xc084fc,
+            1024: 0x818cf8,
+            2048: 0x60a5fa,
+            4096: 0x22d3ee
+        };
+        const BOMB_COLOR = 0xff3300;
+        const BOMB_TEXT_COLOR = '#ffffff';
+
+        const SHAPES = {
+            I: [[0, 0], [1, 0], [2, 0], [3, 0]],
+            O: [[1, 0], [2, 0], [1, 1], [2, 1]],
+            T: [[1, 0], [0, 1], [1, 1], [2, 1]],
+            S: [[1, 0], [2, 0], [0, 1], [1, 1]],
+            Z: [[0, 0], [1, 0], [1, 1], [2, 1]],
+            J: [[0, 0], [0, 1], [1, 1], [2, 1]],
+            L: [[2, 0], [0, 1], [1, 1], [2, 1]]
+        };
+
+        // --- Swipe-gesture tuning ---
+        const SWIPE_MIN_DISTANCE = 30;   // px the pointer must travel to count as a swipe
+        const SWIPE_MAX_TIME = 400;  // ms; a down-swipe faster than this counts as a hard drop
+        const SWIPE_RATIO = 2;   // |dx| > SWIPE_RATIO * |dy|  → horizontal, etc.
+
+        // Precompute all rotations for each shape, normalised to the top-left of the bounding box
+        const PRECOMPUTED_SHAPES = {};
+        for (const [type, baseCells] of Object.entries(SHAPES)) {
+            PRECOMPUTED_SHAPES[type] = [];
+            let cells = baseCells;
+            for (let r = 0; r < 4; r++) {
+                // Normalise so the top-left of the bounding box is (0,0)
+                const minX = Math.min(...cells.map(c => c[0]));
+                const minY = Math.min(...cells.map(c => c[1]));
+                PRECOMPUTED_SHAPES[type][r] =
+                    cells.map(([x, y]) => [x - minX, y - minY]);
+                // Rotate 90° clockwise for the next state: (x,y) → (3−y, x)
+                if (type !== 'O') {
+                    cells = cells.map(([x, y]) => [3 - y, x]);
+                }
+            }
+        }
+
+        // ========== Game Logic ==========
+        class GameLogic {
+            constructor() {
+                // L3: fully-formed grid from the start, so collides() is safe
+                // even before the first newGame().
+                this.grid = Array.from({ length: BOARD_HEIGHT }, () => Array(BOARD_WIDTH).fill(null));
+                this.current = null;
+                this.nextType = null;
+                this.nextValue = null;
+                this.score = 0;
+                try {
+                    this.best = Number(localStorage.getItem('gravity2048-best')) || 0;
+                } catch {
+                    this.best = 0;
+                }
+                this.running = false;
+                this.resolving = false;
+                this.generation = 0;
+                this.cascadeClearCount = 0;
+                this.maxBoardValue = 2;
+                this.callbacks = {};
+                this._sleep = null;
+                // Bomb state
+                this.bombsAvailable = 0;
+                this.bombActive = false;
+                this.bombX = 0;
+                this.bombY = 0;
+                this.highestPlacedY = BOARD_HEIGHT;   // no block placed yet
+                this.bombThresholdsHit = new Set();
+            }
+
+            on(event, callback) {
+                if (!this.callbacks[event]) this.callbacks[event] = [];
+                this.callbacks[event].push(callback);
+            }
+
+            emit(event, ...args) {
+                if (this.callbacks[event]) {
+                    this.callbacks[event].forEach(cb => {
+                        try {
+                            cb(...args);
+                        } catch (err) {
+                            // A broken listener (e.g. an SFX error) must never be
+                            // allowed to abort the async game-logic chain (H4).
+                            console.error(`[GameLogic] listener for '${event}' threw:`, err);
+                        }
+                    });
+                }
+            }
+
+            setSleep(fn) { this._sleep = fn ?? ((ms) => new Promise(r => setTimeout(r, ms))); }
+            sleep(ms) { return this._sleep(ms); }
+
+            static randomType() {
+                const types = Object.keys(SHAPES);
+                return types[Math.floor(Math.random() * types.length)];
+            }
+
+            randomValue() {
+                const levels = [];
+                for (let v = 2; v <= this.maxBoardValue; v *= 2) levels.push(v);
+                // As maxBoardValue grows, the decay base increases toward 0.92,
+                // flattening the distribution and favouring higher values.
+                const shift = 1 + 0.05 * Math.log2(this.maxBoardValue / 2);
+                const decay = Math.min(0.92, 0.75 * shift);
+                const weights = levels.map((_, i) => Math.pow(decay, i));
+                const total = weights.reduce((a, b) => a + b, 0);
+                let r = Math.random() * total;
+                for (let i = 0; i < levels.length; i++) {
+                    r -= weights[i];
+                    if (r <= 0) return levels[i];
+                }
+                return levels[levels.length - 1];
+            }
+
+            getFallInterval() {
+                if (!this.current) return FALL_INTERVAL;
+                // steps: 0 for value 2, 1 for 4, 2 for 8, …
+                const steps = Math.log2(this.current.value / 2);
+                const factor = Math.pow(0.85, steps);
+                return Math.max(150, Math.round(FALL_INTERVAL * factor));
+            }
+
+            makePiece(type, value) {
+                const widths = { I: 4, O: 2, T: 3, S: 3, Z: 3, J: 3, L: 3 };
+                const x = Math.floor((BOARD_WIDTH - widths[type]) / 2);
+
+                return { type, value, rotation: 0, x: x, y: 0 };
+            }
+
+            cells(piece, rotation = piece.rotation, px = piece.x, py = piece.y) {
+                const norm = PRECOMPUTED_SHAPES[piece.type][((rotation % 4) + 4) % 4];
+                return norm.map(([x, y]) => [x + px, y + py]);
+            }
+
+            collides(piece, dx = 0, dy = 0, rotation = piece.rotation) {
+                for (const [x, y] of this.cells(piece, rotation, piece.x + dx, piece.y + dy)) {
+                    if (x < 0 || x >= BOARD_WIDTH || y < 0 || y >= BOARD_HEIGHT) return true;
+                    if (this.grid[y]?.[x] !== null) return true;
+                }
+                return false;
+            }
+
+            newGame() {
+                this.generation++;
+                this.emit('stopFall');
+                // M5: an old async chain's `finally` may still be holding `resolving = true`;
+                // reset it so the new game's piece is immediately controllable. The old
+                // chain is discarded by the `generation` checks and makes no state changes.
+                this.resolving = false;
+                this.grid = Array.from({ length: BOARD_HEIGHT }, () => Array(BOARD_WIDTH).fill(null));
+                this.score = 0;
+                this.cascadeClearCount = 0;
+                this.maxBoardValue = 2;
+                // Reset bomb state
+                this.bombsAvailable = 0;
+                this.bombActive = false;
+                this.bombX = 0;
+                this.bombY = 0;
+                this.highestPlacedY = BOARD_HEIGHT;   // no block placed yet
+                this.bombThresholdsHit.clear();
+                this.emit('bombCount', this.bombsAvailable);
+                this.emit('bombHintUpdate', this._nextBombThreshold());
+                // Set up the first piece
+                this.running = true;
+                this.nextType = GameLogic.randomType();
+                this.nextValue = this.randomValue();
+                this.spawn();
+                this.emit('render');
+                this.emit('startFall');
+                this.emit('startMusic');
+            }
+
+            spawn() {
+                this.current = this.makePiece(this.nextType, this.nextValue);
+                this.nextType = GameLogic.randomType();
+                this.nextValue = this.randomValue();
+                if (this.collides(this.current)) {
+                    this.endGame();
+                    return;
+                }
+                this.emit('spawn', this.nextType, this.nextValue);
+            }
+
+            tryMove(dx, dy) {
+                if (!this.current || this.collides(this.current, dx, dy)) return false;
+                this.current.x += dx;
+                this.current.y += dy;
+                return true;
+            }
+
+            move(dx, dy) {
+                if (!this.running || this.resolving || !this.current) return false;
+                if (this.tryMove(dx, dy)) {
+                    this.emit('render');
+                    return true;
+                }
+                if (dy === 1) this.lockCurrent();
+                return false;
+            }
+
+            rotate(dir = 1) {
+                if (!this.running || !this.current || this.resolving || this.current.type === 'O') return;
+                const target = (this.current.rotation + dir + 4) % 4;
+                const kicks = [
+                    [0, 0], [-1, 0], [1, 0], [-2, 0], [2, 0],
+                    [0, -1], [-1, -1], [1, -1]
+                ];
+                for (const [kx, ky] of kicks) {
+                    if (!this.collides(this.current, kx, ky, target)) {
+                        this.current.rotation = target;
+                        this.current.x += kx;
+                        this.current.y += ky;
+                        this.emit('render');
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            hardDrop() {
+                if (!this.running || !this.current || this.resolving) return;
+                let distance = 0;
+                while (this.tryMove(0, 1)) distance++;
+                this.score += distance * 2;
+                this.emit('scoreUpdated', this.score);
+                this.lockCurrent();
+            }
+
+            // ========== Bomb Methods ==========
+            _nextBombThreshold() {
+                if (!this.bombThresholdsHit.has('r11')) return `row ${BOMB_ROW_1}`;
+                if (!this.bombThresholdsHit.has('r16')) return `row ${BOMB_ROW_2}`;
+                return '—';
+            }
+
+            checkBombThresholds() {
+                const rowFromBottom = BOARD_HEIGHT - this.highestPlacedY;
+
+                if (rowFromBottom >= BOMB_ROW_1 && !this.bombThresholdsHit.has('r11')) {
+                    this.bombThresholdsHit.add('r11');
+                    this.bombsAvailable++;
+                    this.emit('bombEarned', `row ${BOMB_ROW_1}`);
+                    this.emit('bombCount', this.bombsAvailable);
+                    this.emit('bombHintUpdate', this._nextBombThreshold());
+                }
+                if (rowFromBottom >= BOMB_ROW_2 && !this.bombThresholdsHit.has('r16')) {
+                    this.bombThresholdsHit.add('r16');
+                    this.bombsAvailable++;
+                    this.emit('bombEarned', `row ${BOMB_ROW_2}`);
+                    this.emit('bombCount', this.bombsAvailable);
+                    this.emit('bombHintUpdate', this._nextBombThreshold());
+                }
+            }
+
+            startBomb() {
+                if (this.bombsAvailable <= 0 || this.bombActive || this.resolving) return false;
+                if (!this.current) return false;
+
+                this.bombActive = true;
+                this.bombX = Math.floor(BOARD_WIDTH / 2);
+                this.bombY = 0;
+                this.bombsAvailable--;
+                this.emit('stopFall');                        // ← freeze the piece
+                this.emit('bombStart', this.bombX, this.bombY);
+                this.emit('bombCount', this.bombsAvailable);
+                return true;
+            }
+
+            // L7: cancel an activated bomb — return it to the pool, resume the fall.
+            cancelBomb() {
+                if (!this.bombActive) return false;
+                this.bombActive = false;
+                this.bombsAvailable++;
+                this.emit('bombCancelled');
+                this.emit('bombCount', this.bombsAvailable);
+                this.emit('startFall');
+                return true;
+            }
+
+            moveBomb(dx, dy) {
+                if (!this.bombActive) return false;
+
+                this.bombX += dx;
+                this.bombY += dy;
+
+                if (this.bombX < 0) this.bombX = 0;
+                if (this.bombX >= BOARD_WIDTH) this.bombX = BOARD_WIDTH - 1;
+
+                if (this.bombY >= BOARD_HEIGHT) {
+                    this.bombActive = false;
+                    this.emit('bombLost');
+                    this.emit('startFall');                    // ← resume the piece
+                    return false;
+                }
+
+                if (this.bombY < 0) this.bombY = 0;
+
+                this.emit('bombMove', this.bombX, this.bombY);
+                return true;
+            }
+
+            async placeBomb() {
+                if (!this.bombActive || this.resolving) return;
+
+                const bx = this.bombX;
+                const by = this.bombY;
+
+                if (this.grid[by][bx] !== null) {
+                    this.emit('bombInvalid', bx, by);
+                    return;
+                }
+
+                this.bombActive = false;
+                this.resolving = true;
+
+                try {
+                    const gen = this.generation;
+                    this.emit('stopFall'); // defensive: make sure the timer is off
+
+                    // Rows to clear: own ± 1, clamped
+                    const rowsToClear = new Set();
+                    for (const ry of [by - 1, by, by + 1]) {
+                        if (ry >= 0 && ry < BOARD_HEIGHT) rowsToClear.add(ry);
+                    }
+                    const rows = [...rowsToClear].sort((a, b) => a - b);
+
+                    // Score
+                    const raw = rows.reduce((sum, r) =>
+                        sum + this.grid[r].reduce((a, v) => a + (v || 0), 0), 0);
+                    this.score += raw;
+
+                    // Animate explosion + clear
+                    this.emit('bombExplode', bx, by, rows);
+                    this.emit('clearRows', rows);
+                    await this.sleep(ANIMATION_TIMINGS.BOMB_EXPLODE);
+                    if (this.generation !== gen || !this.running) return;
+
+                    // Collapse the grid
+                    const fallenCells = this.computeFallenCellsFromGrid(rows);
+                    this.removeRowsWithCollapse(rows);
+                    this.emit('gridReplaced');
+                    this.emit('render');
+                    await this.sleep(ANIMATION_TIMINGS.CLEAR_PAUSE);
+                    if (this.generation !== gen || !this.running) return;
+
+                    // Resolve cascades from the fallen blocks
+                    await this.resolveBoard(fallenCells, gen, false);
+                    if (this.generation !== gen || !this.running) return;
+
+                    this.updateScore();
+                    this.emit('bombPlaced', bx, by, rows.length);
+
+                    // The grid collapsed while the piece was frozen; if blocks now
+                    // overlap it, lift the piece above the tallest stack in its
+                    // columns so the next lock can't clobber settled blocks (H1).
+                    if (this.current && this.collides(this.current)) {
+                        let topY = BOARD_HEIGHT;
+                        for (const [px] of this.cells(this.current)) {
+                            for (let y = 0; y < BOARD_HEIGHT; y++) {
+                                if (this.grid[y][px] !== null) { topY = Math.min(topY, y); break; }
+                            }
+                        }
+                        const lift = this.current.y - (topY - 1);
+                        if (lift > 0) {
+                            this.current.y -= lift;
+                            this.emit('render');
+                        }
+                        // If even the top of the board is occupied in the piece's
+                        // columns, the board is full: end the game on the next tick
+                        // rather than overwriting settled blocks.
+                        if (this.current.y < 0) {
+                            this.current.y = 0;
+                            this.current = null;
+                            this.endGame();
+                            return;
+                        }
+                    }
+
+                    // The frozen piece simply resumes its fall
+                    this.emit('startFall');
+
+                } finally {
+                    this.resolving = false;
+                }
+            }
+
+
+            // ========== End of Bomb Methods ==========
+
+            async lockCurrent() {
+                if (!this.running || !this.current || this.resolving) return;
+                this.resolving = true;
+                this.emit('stopFall');             // kill the repeating tick immediately
+                try {
+                    const gen = this.generation;
+                    const p = this.current;
+                    this.current = null;
+
+                    const newCells = new Set();
+                    for (const [x, y] of this.cells(p)) {
+                        if (y < 0 || y >= BOARD_HEIGHT || x < 0 || x >= BOARD_WIDTH) {
+                            this.endGame();
+                            return;
+                        }
+                        this.grid[y][x] = p.value;
+                        newCells.add(`${x},${y}`);
+                        if (y < this.highestPlacedY) this.highestPlacedY = y;
+                    }
+                    // Track blocks placed for bomb thresholds
+                    this.checkBombThresholds();
+
+                    this.emit('render');
+                    await this.resolveBoard(newCells, gen, true);
+                    if (!this.running || this.generation !== gen) return;
+
+                    this.spawn();
+                    this.emit('render');
+                    this.emit('startFall');
+                } finally {
+                    this.resolving = false;
+                }
+            }
+
+            async resolveBoard(activeCells, gen, allowGroupDrop = true) {
+                this.cascadeClearCount = 0;
+                let totalRowsCleared = 0;
+                let safety = BOARD_HEIGHT * BOARD_WIDTH;
+
+                while (safety-- > 0) {
+                    const hadMerges = await this.resolveVerticalMerges(activeCells, gen, allowGroupDrop);
+                    allowGroupDrop = false;
+                    if (this.generation !== gen || !this.running) return;
+                    if (hadMerges) {
+                        this.emit('render');
+                        await this.sleep(ANIMATION_TIMINGS.MERGE_PAUSE);
+                        if (this.generation !== gen || !this.running) return;
+                    }
+
+                    const rows = this.findClearRows();
+                    if (!rows.length && !hadMerges) break;
+
+                    if (rows.length) {
+                        this.cascadeClearCount++;
+                        totalRowsCleared += rows.length;
+                        const raw = rows.reduce((sum, r) => sum + this.grid[r].reduce((a, v) => a + (v || 0), 0), 0);
+                        const multiplier = Math.max(1, this.cascadeClearCount);
+                        this.score += raw * multiplier;
+
+                        this.emit('clearRows', rows);
+                        await this.sleep(ANIMATION_TIMINGS.CLEAR);
+                        if (this.generation !== gen || !this.running) return;
+
+                        activeCells = this.computeFallenCellsFromGrid(rows);
+                        this.removeRowsWithCollapse(rows);
+                        //the grid reference changed; scene must drop its diff cache
+                        this.emit('gridReplaced');
+                        this.emit('render');
+                        await this.sleep(ANIMATION_TIMINGS.CLEAR_PAUSE);
+                        if (this.generation !== gen || !this.running) return;
+                    }
+                }
+
+                if (totalRowsCleared >= 2) {
+                    const label = this.cascadeClearCount > 1
+                        ? `Cascade ×${totalRowsCleared}!`
+                        : `Multi-clear ×${totalRowsCleared}!`;
+                    this.emit('cascade', label);
+                }
+                this.updateScore();
+            }
+
+            async resolveVerticalMerges(activeCells, gen, allowGroupDrop = false) {
+                const toMerge = [];
+                for (let y = BOARD_HEIGHT - 2; y >= 0; y--) {
+                    for (let x = 0; x < BOARD_WIDTH; x++) {
+                        const upper = this.grid[y][x];
+                        const lower = this.grid[y + 1][x];
+                        if (upper === null || lower === null || upper !== lower) continue;
+                        const upperIsActive = activeCells.has(`${x},${y}`);
+                        const lowerIsActive = activeCells.has(`${x},${y + 1}`);
+                        if (upperIsActive !== lowerIsActive) {
+                            toMerge.push([x, y]);
+                        }
+                    }
+                }
+
+                if (!toMerge.length) return false;
+
+                const consumed = new Set();
+                const merged = [];
+                for (const [x, y] of toMerge) {
+                    const key = `${x},${y}`;
+                    const keyBelow = `${x},${y + 1}`;
+                    if (consumed.has(key) || consumed.has(keyBelow)) continue;
+                    if (this.grid[y][x] === null || this.grid[y + 1][x] === null) continue;
+
+                    this.grid[y + 1][x] = this.grid[y][x] * 2;
+                    this.grid[y][x] = null;
+                    consumed.add(key);
+                    consumed.add(keyBelow);
+                    activeCells.delete(key);
+                    activeCells.delete(keyBelow);
+                    this.score += this.grid[y + 1][x];
+                    if (this.grid[y + 1][x] > this.maxBoardValue) this.maxBoardValue = this.grid[y + 1][x];
+                    merged.push([x, y]);
+                }
+
+                this.emit('render');
+                // Only report pairs that were actually merged. Pairs skipped in a
+                // run of 3+ equal values would emit a null value (H4 crash).
+                for (const [x, y] of merged) {
+                    this.emit('merge', x, y + 1, this.grid[y + 1][x]);
+                }
+
+                await this.sleep(ANIMATION_TIMINGS.MERGE);
+                if (this.generation !== gen || !this.running) return false;
+
+                if (allowGroupDrop && activeCells.size > 0) {
+                    let remaining = [...activeCells].map(k => k.split(',').map(Number));
+                    while (remaining.length > 0 && remaining.every(
+                        ([cx, cy]) => cy + 1 < BOARD_HEIGHT && (this.grid[cy + 1][cx] === null || activeCells.has(`${cx},${cy + 1}`))
+                    )) {
+                        for (const [cx, cy] of remaining.sort((a, b) => b[1] - a[1])) {
+                            this.grid[cy + 1][cx] = this.grid[cy][cx];
+                            this.grid[cy][cx] = null;
+                            activeCells.delete(`${cx},${cy}`);
+                            activeCells.add(`${cx},${cy + 1}`);
+                        }
+                        remaining = [...activeCells].map(k => k.split(',').map(Number));
+                        this.emit('render');
+                        await this.sleep(ANIMATION_TIMINGS.MERGE);
+                        if (this.generation !== gen || !this.running) return false;
+                    }
+                }
+
+                for (const [cx, cy] of [...activeCells].map(k => k.split(',').map(Number)).sort((a, b) => b[1] - a[1])) {
+                    let mergeY = cy;
+                    while (mergeY + 1 < BOARD_HEIGHT && this.grid[mergeY][cx] !== null &&
+                        this.grid[mergeY + 1][cx] === this.grid[mergeY][cx] &&
+                        !activeCells.has(`${cx},${mergeY + 1}`)) {
+                        this.grid[mergeY + 1][cx] = this.grid[mergeY][cx] * 2;
+                        this.grid[mergeY][cx] = null;
+                        this.score += this.grid[mergeY + 1][cx];
+                        if (this.grid[mergeY + 1][cx] > this.maxBoardValue) this.maxBoardValue = this.grid[mergeY + 1][cx];
+                        activeCells.delete(`${cx},${mergeY}`);
+                        mergeY++;
+                        while (mergeY + 1 < BOARD_HEIGHT && this.grid[mergeY + 1][cx] === null) {
+                            this.grid[mergeY + 1][cx] = this.grid[mergeY][cx];
+                            this.grid[mergeY][cx] = null;
+                            mergeY++;
+                        }
+                        this.emit('render');
+                        this.emit('merge', cx, mergeY, this.grid[mergeY][cx]);
+                        await this.sleep(ANIMATION_TIMINGS.MERGE);
+                        if (this.generation !== gen || !this.running) return false;
+
+                        // Drop any remaining active cells in this column that are now floating
+                        let remaining = [...activeCells].map(k => k.split(',').map(Number)).filter(([x]) => x === cx);
+                        while (remaining.length > 0 && remaining.every(
+                            ([rcx, rcy]) => rcy + 1 < BOARD_HEIGHT && this.grid[rcy + 1][rcx] === null
+                        )) {
+                            for (const [rcx, rcy] of remaining.sort((a, b) => b[1] - a[1])) {
+                                this.grid[rcy + 1][rcx] = this.grid[rcy][rcx];
+                                this.grid[rcy][rcx] = null;
+                                activeCells.delete(`${rcx},${rcy}`);
+                                activeCells.add(`${rcx},${rcy + 1}`);
+                            }
+                            remaining = [...activeCells].map(k => k.split(',').map(Number)).filter(([x]) => x === cx);
+                            this.emit('render');
+                            await this.sleep(ANIMATION_TIMINGS.MERGE);
+                            if (this.generation !== gen || !this.running) return false;
+                        }
+                    }
+                }
+
+                return true;
+            }
+
+            computeFallenCellsFromGrid(clearedRows) {
+                const result = new Set();
+                const clearedSet = new Set(clearedRows);
+                for (let y = 0; y < BOARD_HEIGHT; y++) {
+                    if (clearedSet.has(y)) continue;
+                    const drop = clearedRows.filter(r => r > y).length;
+                    if (drop === 0) continue;
+                    for (let x = 0; x < BOARD_WIDTH; x++) {
+                        if (this.grid[y][x] !== null) {
+                            result.add(`${x},${y + drop}`);
+                        }
+                    }
+                }
+                return result;
+            }
+
+            findClearRows() {
+                const rows = [];
+                for (let y = 0; y < BOARD_HEIGHT; y++) {
+                    if (this.grid[y].every(v => v !== null)) rows.push(y);
+                }
+                return rows;
+            }
+
+            removeRowsWithCollapse(rows) {
+                const clearSet = new Set(rows);
+                const next = Array.from({ length: BOARD_HEIGHT }, () => Array(BOARD_WIDTH).fill(null));
+                let writeY = BOARD_HEIGHT - 1;
+                for (let y = BOARD_HEIGHT - 1; y >= 0; y--) {
+                    if (clearSet.has(y)) continue;
+                    for (let x = 0; x < BOARD_WIDTH; x++) {
+                        next[writeY][x] = this.grid[y][x];
+                    }
+                    writeY--;
+                }
+                this.grid = next;
+            }
+
+            updateScore() {
+                if (this.score > this.best) {
+                    this.best = this.score;
+                    try {
+                        localStorage.setItem('gravity2048-best', this.best);
+                    } catch {
+                        // Ignore localStorage errors
+                    }
+                    this.emit('bestUpdated', this.best);
+                }
+                this.emit('scoreUpdated', this.score);
+            }
+
+            endGame() {
+                this.running = false;
+                this.emit('stopFall');       // M1: stop the repeating fall timer (it would otherwise fire forever)
+                this.emit('gameOver', this.score, this.best);
+            }
+        }
+
+        // ========== Chiptune Audio (Web Audio API) ==========
+        class ChiptuneAudio {
+            constructor() {
+                this.ctx = null;
+                this.sfxGain = null;
+                this.musicGain = null;
+                this.masterGain = null;
+                this.sfxEnabled = true;
+                this.musicEnabled = false;
+                this._musicTimer = null;
+                this._musicStep = 0;
+                this._musicNextTime = 0;
+                this._musicOscillators = [];  // track active music oscillators
+                this._tempoProvider = null;  // set by scene: () => board fill ratio (0..1)
+
+                // Chord progression: Em → C/C → G/B → D → Em → C/C → G → D/F#
+                // Each entry: root freq (bass), lead notes top→bottom
+                this._chords = [
+                    { root: 82.41, lead: [493.88, 392.00, 329.63], bassChord: [82.41, 98.00, 123.47] },  // Em
+                    { root: 130.81, lead: [523.25, 392.00, 329.63], bassChord: [130.81, 164.81, 196.00] },  // C maj
+                    { root: 98.00, lead: [392.00, 293.66, 246.94], bassChord: [98.00, 123.47, 146.83] },  // G maj
+                    { root: 146.83, lead: [440.00, 370.00, 293.66], bassChord: [146.83, 185.00, 220.00] },  // D maj
+                    { root: 82.41, lead: [493.88, 392.00, 329.63], bassChord: [82.41, 98.00, 123.47] },  // Em
+                    { root: 130.81, lead: [523.25, 392.00, 329.63], bassChord: [130.81, 164.81, 196.00] },  // C maj
+                    { root: 98.00, lead: [587.33, 493.88, 392.00], bassChord: [98.00, 123.47, 146.83] },  // G maj
+                    { root: 146.83, lead: [587.33, 440.00, 370.00], bassChord: [146.83, 185.00, 220.00] },  // D maj
+                ];
+                this._stepsPerChord = 8;
+                this._musicStepCount = this._chords.length * this._stepsPerChord; // 64
+                this._baseBpm = 100;
+                this._maxBpm = 180;
+                this._octaveShiftThreshold = 0.5;
+                this._leadPatterns = [];   // cached per-chord arpeggio pattern (index per step)
+                this._bassPatterns = [];    // cached per-chord bass pattern (0, 1, or 2)
+            }
+
+
+            _init() {
+                if (this.ctx) return;
+                this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                this.masterGain = this.ctx.createGain();
+                this.masterGain.gain.value = 0.5;
+                this.masterGain.connect(this.ctx.destination);
+
+                this.sfxGain = this.ctx.createGain();
+                this.sfxGain.gain.value = 0.8;
+                this.sfxGain.connect(this.masterGain);
+
+                this.musicGain = this.ctx.createGain();
+                this.musicGain.gain.value = 0.25;
+                this.musicGain.connect(this.masterGain);
+            }
+
+            // -- Core: play a single note --
+            _note(freq, durMs, wave = 'square', vol = 0.3, dest, when = 0, track = false) {
+                if (!this.ctx) return null;
+                // -- Guard: non-finite values (e.g. NaN from a bad merge value)
+                // would make setValueAtTime throw and kill the game (H4). --
+                if (!Number.isFinite(freq) || freq <= 0) return null;
+                // -- Guard: never schedule in the past --
+                let t = this.ctx.currentTime + when;
+                if (t < this.ctx.currentTime) t = this.ctx.currentTime;
+                const stopT = t + durMs / 1000 + 0.01;
+
+                const osc = this.ctx.createOscillator();
+                const g = this.ctx.createGain();
+                osc.type = wave;
+                osc.frequency.setValueAtTime(freq, t);
+                g.gain.setValueAtTime(vol, t);
+                g.gain.exponentialRampToValueAtTime(0.001, stopT);
+                osc.connect(g);
+                g.connect(dest || this.sfxGain);
+                osc.start(t);
+                osc.stop(stopT);
+
+                if (track) {
+                    this._musicOscillators.push(osc);
+                    // M3: remove the oscillator once it finishes so the array
+                    // doesn't grow unbounded during continuous playback.
+                    osc.onended = () => {
+                        const i = this._musicOscillators.indexOf(osc);
+                        if (i !== -1) this._musicOscillators.splice(i, 1);
+                    };
+                }
+                return osc;
+            }
+
+
+            // -- Core: short noise burst (for impact / whoosh) --
+            _noise(durMs, vol = 0.2, dest, when = 0) {
+                if (!this.ctx) return;
+                const t = this.ctx.currentTime + when;
+                const len = this.ctx.sampleRate * durMs / 1000;
+                const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+                const data = buf.getChannelData(0);
+                for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+                const src = this.ctx.createBufferSource();
+                src.buffer = buf;
+                const g = this.ctx.createGain();
+                g.gain.setValueAtTime(vol, t);
+                g.gain.exponentialRampToValueAtTime(0.001, t + durMs / 1000);
+                const filt = this.ctx.createBiquadFilter();
+                filt.type = 'bandpass';
+                filt.frequency.value = 800;
+                src.connect(filt);
+                filt.connect(g);
+                g.connect(dest || this.sfxGain);
+                src.start(t);
+            }
+
+            // -- SFX: move --
+            playMove() {
+                if (!this.sfxEnabled) return;
+                this._init();
+                this._note(700, 25, 'square', 0.12);
+            }
+
+            // -- SFX: rotate --
+            playRotate() {
+                if (!this.sfxEnabled) return;
+                this._init();
+                this._note(900, 35, 'square', 0.15);
+                this._note(1200, 20, 'triangle', 0.1, null, 0.02);
+            }
+
+            // -- SFX: soft drop tick --
+            playSoftDrop() {
+                if (!this.sfxEnabled) return;
+                this._init();
+                this._note(500, 20, 'triangle', 0.08);
+            }
+
+            // -- SFX: hard drop (thud + impact) --
+            playHardDrop() {
+                if (!this.sfxEnabled) return;
+                this._init();
+                this._note(120, 120, 'square', 0.4);
+                this._noise(60, 0.25);
+            }
+
+            // -- SFX: merge (two ascending notes, pitch scales with value) --
+            playMerge(value) {
+                if (!this.sfxEnabled) return;
+                this._init();
+                const steps = Math.log2(value / 2); // 0,1,2,...
+                const base = 200 + steps * 80;
+                this._note(base, 90, 'square', 0.3);
+                this._note(base * 1.25, 80, 'square', 0.25, null, 0.06);
+            }
+
+            // -- SFX: row clear (sweep down) --
+            playClear(rowCount) {
+                if (!this.sfxEnabled) return;
+                this._init();
+                const vol = Math.min(0.5, 0.25 + rowCount * 0.05);
+                const osc = this.ctx.createOscillator();
+                const g = this.ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(2000, this.ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(300, this.ctx.currentTime + 0.2);
+                g.gain.setValueAtTime(vol, this.ctx.currentTime);
+                g.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.25);
+                osc.connect(g);
+                g.connect(this.sfxGain);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.3);
+                this._noise(100, 0.15);
+            }
+
+            // -- SFX: cascade / multi-clear (ascending arpeggio) --
+            playCascade() {
+                if (!this.sfxEnabled) return;
+                this._init();
+                const notes = [523, 659, 784, 1047]; // C5 E5 G5 C6
+                notes.forEach((f, i) => {
+                    this._note(f, 100, 'square', 0.3, null, i * 0.07);
+                });
+            }
+
+            // -- SFX: spawn (subtle pop) --
+            playSpawn() {
+                if (!this.sfxEnabled) return;
+                this._init();
+                this._note(400, 15, 'square', 0.06);
+            }
+
+            // -- Stop music
+            // -- SFX: game over (descending 3 notes) --
+            playGameOver() {
+                if (this.musicEnabled) this.stopMusic();
+                if (this.sfxEnabled) {
+                    this._init();
+                    const notes = [440, 330, 262]; // A4 E4 C4
+                    notes.forEach((f, i) => {
+                        this._note(f, 300, 'triangle', 0.35, null, i * 0.25);
+                    });
+                }
+            }
+
+            // -- SFX: pause / unpause --
+            playPause(resuming) {
+                if (!this.sfxEnabled) return;
+                this._init();
+                if (resuming) {
+                    this._note(440, 80, 'square', 0.2);
+                    this._note(660, 80, 'square', 0.2, null, 0.08);
+                } else {
+                    this._note(660, 80, 'square', 0.2);
+                    this._note(440, 80, 'square', 0.2, null, 0.08);
+                }
+            }
+
+            // -- Bomb SFX --
+            playBombStart() {
+                if (!this.sfxEnabled) return;
+                this._init();
+                this._note(200, 100, 'sawtooth', 0.2);
+                this._note(300, 80, 'square', 0.15, null, 0.1);
+            }
+
+            playBombMove() {
+                if (!this.sfxEnabled) return;
+                this._init();
+                this._note(400, 15, 'triangle', 0.08);
+            }
+
+            playBombExplode() {
+                if (!this.sfxEnabled) return;
+                this._init();
+                this._note(80, 400, 'sawtooth', 0.5);
+                this._noise(300, 0.4);
+                this._note(150, 200, 'square', 0.3, null, 0.1);
+            }
+
+            playBombLost() {
+                if (!this.sfxEnabled) return;
+                this._init();
+                this._note(200, 150, 'triangle', 0.2);
+                this._note(150, 150, 'triangle', 0.15, null, 0.1);
+            }
+
+            playBombEarned() {
+                if (!this.sfxEnabled) return;
+                this._init();
+                const notes = [523, 659, 784, 1047, 1319];
+                notes.forEach((f, i) => {
+                    this._note(f, 80, 'square', 0.25, null, i * 0.06);
+                });
+            }
+
+
+            // --------------------------------------------
+            // Background music (simple chiptune loop)
+            // --------------------------------------------
+            toggleMusic() {
+                this.musicEnabled = !this.musicEnabled;
+                if (this.musicEnabled) this.startMusic();
+                else this.stopMusic();
+                return this.musicEnabled;
+            }
+
+            startMusic() {
+                this._init();
+                // M2: if a restart re-emits startMusic while already playing,
+                // keep the current position in the loop instead of cutting to bar 1.
+                if (this._musicTimer) return;
+                this._musicStep = 0;
+                this._musicNextTime = this.ctx.currentTime + 0.1;
+                // Restore gain if it was muted by a previous stopMusic
+                if (this.musicGain) {
+                    this.musicGain.gain.setValueAtTime(0.25, this.ctx.currentTime);
+                }
+                this._scheduleMusic();
+            }
+
+            stopMusic() {
+                if (this._musicTimer) {
+                    clearTimeout(this._musicTimer);
+                    this._musicTimer = null;
+                }
+                // Mute immediately so already-scheduled notes go silent
+                if (this.musicGain && this.ctx) {
+                    this.musicGain.gain.setValueAtTime(0, this.ctx.currentTime);
+                }
+                // Stop any still-running tracked oscillators
+                this._musicOscillators.forEach(osc => {
+                    try { osc.stop(); } catch (e) { /* already stopped */ }
+                });
+                this._musicOscillators = [];
+            }
+
+            suspend() {
+                if (this.ctx && this.ctx.state === 'running') {
+                    this.ctx.suspend();
+                }
+            }
+
+            resume() {
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+
+            _setTempoProvider(fn) {
+                this._tempoProvider = fn;
+            }
+
+            _getCurrentBpm() {
+                let ratio = 0;
+                if (this._tempoProvider) ratio = this._tempoProvider();
+                return this._baseBpm + (this._maxBpm - this._baseBpm) * ratio;
+            }
+
+            _scheduleMusic() {
+                if (!this.musicEnabled || !this.ctx) return;
+
+                const bpm = this._getCurrentBpm();
+                const eighthSec = 60 / bpm / 2;  // seconds per eighth note
+                const fillRatio = this._tempoProvider ? this._tempoProvider() : 0;
+                const octaveUp = fillRatio > this._octaveShiftThreshold ? 2 : 1;
+
+                // Schedule up to 8 steps per tick (the ~120 ms lookahead window).
+                let scheduled = 0;
+
+                while (this._musicStep < this._musicStepCount && scheduled < 8) {
+                    const step = this._musicStep;
+                    const chordIdx = Math.floor(step / this._stepsPerChord);
+                    const stepInChord = step % this._stepsPerChord;
+                    const chord = this._chords[chordIdx];
+
+                    let when = (this._musicNextTime - this.ctx.currentTime) * 1000;
+                    if (when < 0) {
+                        this._musicNextTime = this.ctx.currentTime + 0.05;
+                        when = 50;
+                    }
+
+                    // -- Bass: pick a random pattern once per chord --
+                    if (stepInChord === 0 && this._bassPatterns[chordIdx] === undefined) {
+                        const weights = [4, 3, 2];   // root-only, root+octave, broken chord
+                        const total = weights.reduce((a, b) => a + b, 0);
+                        let r = Math.random() * total;
+                        let chosen = 0;
+                        for (let i = 0; i < weights.length; i++) {
+                            r -= weights[i];
+                            if (r <= 0) { chosen = i; break; }
+                        }
+                        this._bassPatterns[chordIdx] = chosen;
+                    }
+
+                    const bassPat = this._bassPatterns[chordIdx];
+
+                    if (bassPat === 0) {
+                        // Root only — two half-note hits
+                        if (stepInChord === 0 || stepInChord === 4) {
+                            this._note(chord.root,
+                                this._stepsPerChord / 2 * eighthSec * 1000,
+                                'triangle', 0.30, this.musicGain, when / 1000, true);
+                        }
+                    } else if (bassPat === 1) {
+                        // Root + octave below — two half-note hits
+                        if (stepInChord === 0 || stepInChord === 4) {
+                            const d = this._stepsPerChord / 2 * eighthSec * 1000;
+                            this._note(chord.root, d, 'triangle', 0.45, this.musicGain, when / 1000, true);
+                            this._note(chord.root / 2, d, 'triangle', 0.28, this.musicGain, when / 1000, true);
+                        }
+                    } else {
+                        // Chord — all 3 chord tones play simultaneously at step 0,
+                        // sustained for the first 4 steps (half the chord).
+                        if (stepInChord === 0 || stepInChord === 4) {
+                            const durMs = 3 * eighthSec * 1000;   // sustain across steps 0-3
+                            for (let i = 0; i < chord.bassChord.length; i++) {
+                                this._note(chord.bassChord[i],
+                                    durMs,
+                                    'triangle', 0.30, this.musicGain, when / 1000, true);
+                            }
+                        }
+                        // steps 4-7: rest (let the lead breathe)
+                    }
+
+                    // -- Lead: broken chord pattern (top→mid→bot, repeated) --
+                    // Pick (or reuse) a random arpeggio pattern for this chord
+                    if (stepInChord === 0 && !this._leadPatterns[chordIdx]) {
+                        const patterns = [
+                            [0, 1, 2, 0, 1, 2, 0, 1],  // top → bottom
+                            [2, 1, 0, 2, 1, 0, 2, 1],  // bottom → top
+                            [1, 0, 2, 1, 2, 0, 1, 0],  // middle-out
+                            [0, 2, 1, 0, 2, 1, 0, 2],  // top, bottom, mid (shuffle)
+                        ];
+                        const weights = [4, 4, 1, 1];  // top-down & bottom-up dominate
+                        const total = weights.reduce((a, b) => a + b, 0);
+                        let r = Math.random() * total;
+                        let chosen = 0;
+                        for (let i = 0; i < patterns.length; i++) {
+                            r -= weights[i];
+                            if (r <= 0) { chosen = i; break; }
+                        }
+                        this._leadPatterns[chordIdx] = patterns[chosen];
+                    }
+
+                    const leadIdx = this._leadPatterns[chordIdx][stepInChord];
+                    const leadFreq = chord.lead[leadIdx] * octaveUp;
+                    this._note(
+                        leadFreq,
+                        eighthSec * 1000 * 0.85,
+                        'square', 0.13,
+                        this.musicGain, when / 1000, true
+                    );
+
+                    this._musicStep++;
+                    this._musicNextTime += eighthSec;
+                    scheduled++;
+                }
+
+                // Loop back to the beginning
+                if (this._musicStep >= this._musicStepCount) {
+                    this._musicStep = 0;
+                    this._leadPatterns = [];          // ← fresh random picks next cycle
+                    this._bassPatterns = [];          // L9: re-randomize bass per loop too (was static)
+                }
+
+                // Reschedule just before we run out of scheduled notes
+                const msUntilNext = (this._musicNextTime - this.ctx.currentTime) * 1000;
+                this._musicTimer = setTimeout(
+                    () => this._scheduleMusic(),
+                    Math.max(30, msUntilNext - 50)
+                );
+            }
+
+        }
+
+        // ============================================================
+        // Three.js Rendering & Themes
+        // ============================================================
+
+        // ========== Tween engine (replaces Phaser tweens) ==========
+
+        const Ease = {
+            linear: t => t,
+            quadIn: t => t * t,
+            quadOut: t => 1 - (1 - t) * (1 - t),
+        };
+
+        const tweens = [];
+
+        function addTween(opts) {
+            const tw = {
+                target: opts.target,
+                to: opts.to || {},
+                from: {},
+                duration: Math.max(1, opts.duration || 200),
+                ease: opts.ease || Ease.linear,
+                yoyo: !!opts.yoyo,
+                repeat: opts.repeat !== undefined ? opts.repeat : 0,   // extra repeats; -1 = forever
+                delay: opts.delay || 0,
+                elapsed: 0,
+                back: false,
+                dead: false,
+                onComplete: opts.onComplete || null,
+            };
+            for (const k of Object.keys(tw.to)) tw.from[k] = getTweenProp(tw.target, k);
+            tweens.push(tw);
+            return tw;
+        }
+
+        function killTweensOf(target) {
+            for (const tw of tweens) if (tw.target === target) tw.dead = true;
+        }
+
+        function getTweenProp(target, key) {
+            if (key === 'scale') return target.scale ? target.scale.x : 1;
+            if (key === 'opacity') return target.userData.opacity !== undefined ? target.userData.opacity : 1;
+            if (key === 'x') return target.position.x;
+            if (key === 'y') return target.position.y;
+            return 0;
+        }
+
+        function setTweenProp(target, key, v) {
+            if (key === 'scale') { if (target.scale) target.scale.setScalar(v); }
+            else if (key === 'opacity') setGroupOpacity(target, v);
+            else if (key === 'x') target.position.x = v;
+            else if (key === 'y') target.position.y = v;
+        }
+
+        function setGroupOpacity(root, o) {
+            root.userData.opacity = o;
+            root.traverse(n => {
+                if (n.isMesh) {
+                    n.material.transparent = true;
+                    n.material.opacity = o;
+                }
+            });
+        }
+
+        function updateTweens(dtMs) {
+            for (let i = tweens.length - 1; i >= 0; i--) {
+                const tw = tweens[i];
+                if (tw.dead) { tweens.splice(i, 1); continue; }
+                if (tw.delay > 0) { tw.delay -= dtMs; continue; }
+                tw.elapsed += dtMs;
+                let t = tw.elapsed / tw.duration;
+                if (t > 1) t = 1;
+                const e = tw.ease(t);
+                for (const k of Object.keys(tw.to)) {
+                    setTweenProp(tw.target, k, tw.from[k] + (tw.to[k] - tw.from[k]) * e);
+                }
+                if (t < 1) continue;
+                let restart = false;
+                if (tw.yoyo && !tw.back) {
+                    // Forward leg done: run the reverse leg (ends back at the start value)
+                    tw.back = true;
+                    restart = true;
+                } else if (tw.repeat === -1) {
+                    tw.back = false;
+                    restart = true;
+                } else if (tw.repeat > 0) {
+                    tw.repeat--;
+                    tw.back = false;
+                    restart = true;
+                }
+                if (restart) {
+                    if (tw.yoyo) {
+                        const tmp = tw.from; tw.from = tw.to; tw.to = tmp;
+                    }
+                    tw.elapsed = 0;
+                    continue;
+                }
+                tweens.splice(i, 1);
+                if (tw.onComplete) tw.onComplete();
+            }
+        }
+
+        // ========== Shared helpers ==========
+
+        function currentDpr() { return Math.min(window.devicePixelRatio || 1, 3); }
+
+        function roundRectPath(ctx, x, y, w, h, r) {
+            if (ctx.roundRect) { ctx.roundRect(x, y, w, h, r); return; }
+            ctx.moveTo(x + r, y);
+            ctx.arcTo(x + w, y, x + w, y + h, r);
+            ctx.arcTo(x + w, y + h, x, y + h, r);
+            ctx.arcTo(x, y + h, x, y, r);
+            ctx.arcTo(x, y, x + w, y, r);
+            ctx.closePath();
+        }
+
+        // Bake text (numbers / emoji symbols) into a dpr-crisp transparent texture,
+        // same sizing rules as buildTileTextures() in the Phaser version.
+        function makeTextTexture(lines, opts) {
+            const dpr = currentDpr();
+            const w = Math.max(1, Math.round(opts.width));
+            const h = Math.max(1, Math.round(opts.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(w * dpr);
+            canvas.height = Math.round(h * dpr);
+            const ctx = canvas.getContext('2d');
+            ctx.scale(dpr, dpr);
+            ctx.font = 'bold ' + opts.fontPx + 'px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = opts.color || '#ffffff';
+            const lineH = opts.fontPx * 1.02;
+            const startY = h / 2 - (lines.length - 1) * lineH / 2;
+            for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], w / 2, startY + i * lineH);
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.anisotropy = 4;
+            return tex;
+        }
+
+        // Per-theme asset cache (materials + textures, keyed per value/tier).
+        // Cleared on resize (dpr/cell change) and theme switch.
+        function themeCache(theme, key, factory) {
+            if (!theme._cache) theme._cache = new Map();
+            if (!theme._cache.has(key)) theme._cache.set(key, factory());
+            return theme._cache.get(key);
+        }
+
+        function clearThemeCaches() {
+            for (const t of Object.values(THEMES)) {
+                if (!t._cache) continue;
+                for (const v of t._cache.values()) {
+                    if (v instanceof THREE.Material || v instanceof THREE.Texture) v.dispose();
+                }
+                t._cache.clear();
+            }
+        }
+
+        // Unit geometries shared by every tile (scaled per mesh, so they survive
+        // cell-size changes untouched).
+        const unitCubeGeo = new RoundedBoxGeometry(1, 1, 1, 4, 0.13);
+        const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+        const unitPlaneGeo = new THREE.PlaneGeometry(1, 1);
+        const unitOrbGeo = new THREE.IcosahedronGeometry(1, 1);
+        const unitRoofGeo = new THREE.ConeGeometry(0.62, 0.4, 4);
+        const unitRingGeo = new THREE.TorusGeometry(1, 0.09, 10, 40);
+
+        function valueColor(v) { return TILE_COLORS[v] ?? 0x22d3ee; }
+
+        function hexCss(c) { return '#' + c.toString(16).padStart(6, '0'); }
+
+        function tileLines(value) {
+            const str = String(value);
+            if (str.length < 4) return [str];
+            const half = Math.ceil(str.length / 2);
+            return [str.slice(0, half), str.slice(half)];
+        }
+
+        // ========== Themes ==========
+        // A theme decides what each merged value LOOKS like. To add a new skin,
+        // implement: name, previewLabel(value), previewColor(value) and
+        // createTile(value, cell) -> THREE.Group centred on (0,0). A future
+        // city builder can load a GLTF model per tier inside createTile()
+        // instead of building procedural geometry.
+
+        const CITY_EMOJI = ['🏠', '🏡', '🏘️', '🏛️', '🏫', '🏢', '🏥', '🏭', '🏬', '🏰', '🗼', '🏙️'];
+        const CITY_COLORS = [0x9ca3af, 0xa8a29e, 0x78716c, 0xf87171, 0x60a5fa, 0x94a3b8, 0x64748b, 0x475569, 0x38bdf8, 0xa78bfa, 0xfacc15, 0x22d3ee];
+
+        const ALC_ELEMENTS = ['Fire', 'Water', 'Earth', 'Air', 'Metal', 'Sand', 'Glass', 'Crystal', 'Energy', 'Life', 'Gold', 'Elixir'];
+        const ALC_EMOJI = ['🔥', '💧', '🪨', '🌬️', '⚙️', '⏳', '🔮', '💎', '⚡', '🌱', '🪙', '⚗️'];
+        const ALC_COLORS = [0xef4444, 0x3b82f6, 0x92400e, 0x22d3ee, 0x9ca3af, 0xfbbf24, 0x67e8f9, 0xe879f9, 0xfacc15, 0x4ade80, 0xfde047, 0xc084fc];
+
+        function cityTier(v) { return Math.max(1, Math.min(12, Math.round(Math.log2(v)))); }
+        function alchemyTier(v) { return Math.max(0, Math.min(11, Math.round(Math.log2(v)) - 1)); }
+
+        const THEMES = {
+            numbers: {
+                name: 'Numbers',
+                previewLabel: v => String(v),
+                previewColor: v => hexCss(valueColor(v)),
+                createTile(value, cell) {
+                    const g = new THREE.Group();
+                    const mat = themeCache(this, 'mat' + value, () =>
+                        new THREE.MeshStandardMaterial({
+                            color: valueColor(value),
+                            roughness: 0.3,
+                            metalness: 0.15
+                        }));
+                    const cube = new THREE.Mesh(unitCubeGeo, mat);
+                    cube.scale.setScalar(cell * 0.9);
+                    g.add(cube);
+                    const lines = tileLines(value);
+                    const tex = themeCache(this, 'label' + value + '@' + currentDpr(), () =>
+                        makeTextTexture(lines, {
+                            width: cell, height: cell,
+                            fontPx: lines.length > 1
+                                ? Math.min(22, Math.round(cell * 0.38))
+                                : Math.min(22, Math.max(Math.round(cell * 0.2), Math.round(cell * 0.45))),
+                            color: value >= 64 ? '#ffffff' : '#111111'
+                        }));
+                    const label = new THREE.Mesh(unitPlaneGeo,
+                        new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
+                    label.scale.setScalar(cell);
+                    label.position.z = cell * 0.46;
+                    g.add(label);
+                    return g;
+                }
+            },
+
+            city: {
+                name: 'City',
+                previewLabel: v => CITY_EMOJI[cityTier(v) - 1] ?? '🏙️',
+                previewColor: v => hexCss(CITY_COLORS[(cityTier(v) - 1) % CITY_COLORS.length]),
+                createTile(value, cell) {
+                    const tier = cityTier(value);
+                    const g = new THREE.Group();
+                    const bodyH = Math.min(0.88, 0.42 + tier * 0.055) * cell;
+                    const bodyW = cell * 0.72;
+                    const bodyMat = themeCache(this, 'body' + tier, () =>
+                        new THREE.MeshStandardMaterial({
+                            color: CITY_COLORS[(tier - 1) % CITY_COLORS.length],
+                            roughness: 0.55, metalness: 0.15
+                        }));
+                    const body = new THREE.Mesh(unitBoxGeo, bodyMat);
+                    body.scale.set(bodyW, bodyH, bodyW);
+                    body.position.y = -cell * 0.45 + bodyH / 2;
+                    g.add(body);
+                    if (tier <= 3) {
+                        const roofMat = themeCache(this, 'roof', () =>
+                            new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.5, metalness: 0.05 }));
+                        const roof = new THREE.Mesh(unitRoofGeo, roofMat);
+                        roof.scale.set(cell, cell, cell);
+                        roof.position.y = -cell * 0.45 + bodyH + cell * 0.15;
+                        roof.rotation.y = Math.PI / 4;
+                        g.add(roof);
+                        const doorMat = themeCache(this, 'door', () =>
+                            new THREE.MeshBasicMaterial({ color: 0x3b2f2f }));
+                        const door = new THREE.Mesh(unitPlaneGeo, doorMat);
+                        door.scale.set(cell * 0.16, cell * 0.24, 1);
+                        door.position.set(0, -cell * 0.45 + bodyH * 0.2, bodyW / 2 + 0.5);
+                        g.add(door);
+                    } else {
+                        const winMat = themeCache(this, 'win', () =>
+                            new THREE.MeshBasicMaterial({ color: 0xfde68a }));
+                        const cols = 2;
+                        const rows = Math.min(6, tier);
+                        const wz = bodyW / 2 + 0.5;
+                        for (let r = 0; r < rows; r++) {
+                            for (let c = 0; c < cols; c++) {
+                                const win = new THREE.Mesh(unitPlaneGeo, winMat);
+                                win.scale.set(cell * 0.14, cell * 0.1, 1);
+                                win.position.set(
+                                    (c - 0.5) * bodyW * 0.5,
+                                    -cell * 0.45 + bodyH * (0.2 + (0.65 / rows) * r),
+                                    wz);
+                                g.add(win);
+                            }
+                        }
+                    }
+                    return g;
+                }
+            },
+
+            alchemy: {
+                name: 'Alchemy',
+                previewLabel: v => {
+                    const t = alchemyTier(v);
+                    return ALC_EMOJI[t] + ' ' + ALC_ELEMENTS[t];
+                },
+                previewColor: v => hexCss(ALC_COLORS[alchemyTier(v) % ALC_COLORS.length]),
+                createTile(value, cell) {
+                    const tier = alchemyTier(value);
+                    const color = ALC_COLORS[tier % ALC_COLORS.length];
+                    const g = new THREE.Group();
+                    const orbMat = themeCache(this, 'orb' + tier, () =>
+                        new THREE.MeshStandardMaterial({
+                            color: color,
+                            emissive: color,
+                            emissiveIntensity: 0.4,
+                            roughness: 0.25,
+                            metalness: 0.3,
+                            flatShading: true
+                        }));
+                    const orb = new THREE.Mesh(unitOrbGeo, orbMat);
+                    orb.scale.setScalar(cell * 0.42);
+                    g.add(orb);
+                    if (tier >= 5) {
+                        const ringMat = themeCache(this, 'ring', () =>
+                            new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.3, metalness: 0.8 }));
+                        const ring = new THREE.Mesh(unitRingGeo, ringMat);
+                        ring.scale.setScalar(cell * 0.58);
+                        ring.rotation.x = 1.15;
+                        g.add(ring);
+                    }
+                    const tex = themeCache(this, 'sym' + tier + '@' + currentDpr(), () =>
+                        makeTextTexture([ALC_EMOJI[tier]], {
+                            width: cell, height: cell,
+                            fontPx: Math.round(cell * 0.42),
+                            color: '#ffffff'
+                        }));
+                    const label = new THREE.Mesh(unitPlaneGeo,
+                        new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
+                    label.scale.setScalar(cell);
+                    label.position.z = cell * 0.5;
+                    g.add(label);
+                    return g;
+                }
+            }
+        };
+
+        // ========== Three.js View (replaces Gravity2048Scene) ==========
+
+        class Gravity2048View {
+            constructor(cell, gap) {
+                this.cellSize = cell;
+                this.gap = gap;
+                this.boardWidth = cell * BOARD_WIDTH + (BOARD_WIDTH - 1) * gap;
+                this.boardHeight = cell * BOARD_HEIGHT + (BOARD_HEIGHT - 1) * gap;
+                this.logic = new GameLogic();
+                this.audio = new ChiptuneAudio();
+                this.sprites = {};       // keyed by "x,y" (board) or "f x,y" (falling)
+                this.prevGrid = null;    // deep copy of grid after last render
+                this.prevFalling = [];   // falling piece cells from last render
+                this.paused = false;
+                this.helpOpen = false;
+                this.helpAutoPaused = false;
+                this.fallTimer = null;
+                this.bombGroup = null;
+                this._firstInteraction = false;
+                this._swiping = false;
+                this._swipePointer = null;
+                this._secondTouch = null;
+                this.lastNext = null;
+                let saved = null;
+                try { saved = localStorage.getItem('gravity2048-theme'); } catch { }
+                this.themeName = saved && THEMES[saved] ? saved : 'numbers';
+                this.theme = THEMES[this.themeName];
+            }
+
+            init() {
+                this.renderer = new THREE.WebGLRenderer({ antialias: true });
+                this.renderer.setPixelRatio(currentDpr());
+                this.renderer.setSize(this.boardWidth, this.boardHeight);
+                this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+                document.getElementById('game').appendChild(this.renderer.domElement);
+
+                this.scene = new THREE.Scene();
+                this.scene.background = new THREE.Color(0x0e1118);
+
+                // Blocky-Dungeon look: the whole board lives in a group tilted
+                // BACKWARDS by θ around its bottom edge, while the camera stays
+                // nearly level (φ < θ). That is what makes the TOP rows recede
+                // and shrink (farther away). An elevated camera alone does the
+                // opposite — the bottom rows would recede instead.
+                // All board content (grid, tiles, bomb, flash) is parented to
+                // boardGroup; its local coords stay plain board pixels, so
+                // _cellCenter()/drawTile keep working unchanged. Phaser's y-down
+                // board coordinates are still flipped in screenToCell().
+                this.boardTilt = 24 * Math.PI / 180;
+                this.boardGroup = new THREE.Group();
+                this.boardGroup.rotation.x = -this.boardTilt;
+                this.scene.add(this.boardGroup);
+
+                this.camDir = new THREE.Vector3(0, Math.sin(8 * Math.PI / 180), Math.cos(8 * Math.PI / 180));
+                this.camera = new THREE.PerspectiveCamera(32, 1, 200, 12000);
+                this._raycaster = new THREE.Raycaster();
+                this._boardPlane = new THREE.Plane();
+                this.applyCamera();
+
+                this.scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+                const key = new THREE.DirectionalLight(0xffffff, 2.6);
+                key.position.set(-this.boardWidth * 0.5, this.boardHeight * 0.8, 800);
+                this.scene.add(key);
+                const fill = new THREE.DirectionalLight(0x7dd3fc, 0.7);
+                fill.position.set(this.boardWidth * 0.7, -this.boardHeight * 0.2, 500);
+                this.scene.add(fill);
+
+                this.createBackgroundGrid();
+
+                // -- Inject JS-timer sleep into the logic --
+                this.logic.setSleep((ms) => new Promise(resolve => setTimeout(resolve, ms)));
+
+                // Register callbacks
+                this.logic.on('render', () => this.render());
+                this.logic.on('spawn', (type, value) => this.updateNextPreview(type, value));
+                this.logic.on('merge', (x, y, value) => this.animateMerge(x, y, value));
+                this.logic.on('clearRows', (rows) => this.animateClearRows(rows));
+                this.logic.on('scoreUpdated', (score) => this.updateScoreUI(score));
+                this.logic.on('bestUpdated', (best) => this.updateBestUI(best));
+                this.logic.on('gameOver', (score, best) => this.showGameOver(score, best));
+                this.logic.on('cascade', (label) => this.showMessage(label));
+                this.logic.on('startFall', () => this.startFallTimer());
+                this.logic.on('stopFall', () => this.stopFallTimer());
+                this.logic.on('gridReplaced', () => this.handleGridReplaced());
+                // Bomb callbacks
+                this.logic.on('bombStart', (x, y) => {
+                    this.showBombAt(x, y);
+                    this.updateBombUI();
+                });
+                this.logic.on('bombCancelled', () => {
+                    this.hideBomb();
+                    this.updateBombUI();
+                });
+                this.logic.on('bombMove', (x, y) => {
+                    this.moveBombTo(x, y);
+                });
+                this.logic.on('bombLost', () => {
+                    this.hideBomb();
+                    this.showMessage('💣 Bomb lost — spent!');
+                });
+                this.logic.on('bombInvalid', () => {
+                    this.showMessage('❌ Cell occupied!');
+                });
+                this.logic.on('bombExplode', (x, y, rows) => {
+                    this.hideBomb();
+                    this.animateBombExplosion(x, y, rows);
+                });
+                this.logic.on('bombPlaced', (x, y, rowCount) => {
+                    this.showMessage(`💣 Bomb cleared ${rowCount} row${rowCount > 1 ? 's' : ''}!`);
+                });
+                this.logic.on('bombEarned', (label) => {
+                    this.showMessage(`💣 Bomb earned! (reached ${label})`);
+                });
+                this.logic.on('bombCount', () => {
+                    this.updateBombUI();
+                });
+                this.logic.on('bombHintUpdate', (hint) => {
+                    const el = document.getElementById('bombHint');
+                    if (el) el.textContent = hint === '—' ? 'All bombs earned' : `Next: ${hint}`;
+                });
+
+                // -- Audio hooks --
+                this.logic.on('merge', (x, y, value) => this.audio.playMerge(value));
+                this.logic.on('clearRows', (rows) => this.audio.playClear(rows.length));
+                this.logic.on('cascade', () => this.audio.playCascade());
+                this.logic.on('gameOver', () => this.audio.playGameOver());
+                this.logic.on('spawn', () => this.audio.playSpawn());
+                this.logic.on('startMusic', () => {
+                    if (this.audio.musicEnabled) this.audio.startMusic();
+                });
+                this.logic.on('stopMusic', () => this.audio.stopMusic());
+                this.logic.on('bombStart', () => this.audio.playBombStart());
+                this.logic.on('bombMove', () => this.audio.playBombMove());
+                this.logic.on('bombExplode', () => this.audio.playBombExplode());
+                this.logic.on('bombLost', () => this.audio.playBombLost());
+                this.logic.on('bombEarned', () => this.audio.playBombEarned());
+
+                // Let the audio read board fill for dynamic tempo
+                this.audio._setTempoProvider(() => {
+                    let filled = 0;
+                    const g = this.logic.grid;
+                    if (!g) return 0;
+                    for (let y = 0; y < BOARD_HEIGHT; y++)
+                        for (let x = 0; x < BOARD_WIDTH; x++)
+                            if (g[y][x] !== null) filled++;
+                    return filled / (BOARD_WIDTH * BOARD_HEIGHT);
+                });
+
+                // Input
+                window.addEventListener('keydown', (e) => this.handleKeyPress(e));
+                this.initPointerInput();
+
+                // -- Audio buttons --
+                const sfxBtn = document.getElementById('sfxBtn');
+                const musicBtn = document.getElementById('musicBtn');
+                sfxBtn.addEventListener('click', () => {
+                    this.audio._init();
+                    this.audio.sfxEnabled = !this.audio.sfxEnabled;
+                    sfxBtn.classList.toggle('active', this.audio.sfxEnabled);
+                });
+                musicBtn.addEventListener('click', () => {
+                    const on = this.audio.toggleMusic();
+                    musicBtn.classList.toggle('active', on);
+                });
+
+                // -- Theme button --
+                const themeBtn = document.getElementById('themeBtn');
+                themeBtn.textContent = '🎨 Skin: ' + this.theme.name;
+                themeBtn.addEventListener('click', () => this.cycleTheme());
+
+                // Start game
+                this.logic.newGame();
+                this.updateScoreUI(this.logic.score);
+                this.updateBestUI(this.logic.best);
+                this.updateBombUI();
+
+                this.lastDpr = window.devicePixelRatio || 1;
+                this.layoutBoardWrap();
+
+                // Render loop
+                let last = performance.now();
+                const loop = (now) => {
+                    updateTweens(now - last);
+                    last = now;
+                    this.renderer.render(this.scene, this.camera);
+                    requestAnimationFrame(loop);
+                };
+                requestAnimationFrame(loop);
+            }
+
+            // ----------------------------------------------
+            // JS-driven fall timer (replaces Phaser time event)
+            // ----------------------------------------------
+            startFallTimer() {
+                this.stopFallTimer();
+                const arm = () => {
+                    this.fallTimer = setTimeout(() => {
+                        if (this.fallTimer === null) return;
+                        this.fallTick();
+                        arm();
+                    }, this.logic.getFallInterval());
+                };
+                arm();
+            }
+
+            stopFallTimer() {
+                if (this.fallTimer) {
+                    clearTimeout(this.fallTimer);
+                    this.fallTimer = null;
+                }
+            }
+
+            fallTick() {
+                if (this.paused) return;
+                if (!this.logic.running || !this.logic.current) {
+                    this.stopFallTimer();
+                    return;
+                }
+                if (this.logic.bombActive) return; // bomb is active, don't move the piece
+                if (!this.logic.tryMove(0, 1)) {
+                    this.logic.lockCurrent();       // lockCurrent will stop/restart the timer
+                } else {
+                    this.logic.emit('render');
+                }
+            }
+
+            _cellCenter(x, y) {
+                // Phaser y (down) → world y (up)
+                return [
+                    x * (this.cellSize + this.gap) + this.cellSize / 2,
+                    this.boardHeight - (y * (this.cellSize + this.gap) + this.cellSize / 2)
+                ];
+            }
+
+            applyCamera() {
+                const W = this.boardWidth, H = this.boardHeight;
+                const th = this.boardTilt;
+                const sinT = Math.sin(th), cosT = Math.cos(th);
+                // Board-local -> world: the boardGroup's rotation.x = -θ about
+                // its bottom edge (board-local y = 0 stays put, the top leans
+                // back into -z).
+                const toWorld = (x, y, z) => new THREE.Vector3(
+                    x, y * cosT + z * sinT, -y * sinT + z * cosT);
+                const center = toWorld(W / 2, H / 2, 0);
+                this.camera.aspect = W / H;
+                // Fit the camera distance so the whole receding board fills ~94%
+                // of the frame: project the TILTED board corners (and the
+                // tile-front plane), then scale the distance until the largest
+                // NDC extent sits at 0.94. Converges in a few iterations.
+                const pts = [];
+                for (const [ex, ey] of [[0, 0], [W, 0], [0, H], [W, H]])
+                    for (const ez of [0, this.cellSize * 0.45])
+                        pts.push(toWorld(ex, ey, ez));
+                const v = new THREE.Vector3();
+                let dist = H * 1.8;
+                for (let i = 0; i < 12; i++) {
+                    this.camera.position.copy(center).addScaledVector(this.camDir, dist);
+                    this.camera.lookAt(center);
+                    this.camera.updateProjectionMatrix();
+                    this.camera.updateMatrixWorld(true);
+                    let maxR = 0;
+                    for (const p of pts) {
+                        v.copy(p).project(this.camera);
+                        maxR = Math.max(maxR, Math.abs(v.x), Math.abs(v.y));
+                    }
+                    if (maxR < 1e-6) break;
+                    dist *= maxR / 0.94;
+                }
+                // Pointer picking plane = the tilted board front face.
+                this._boardPlane.setFromNormalAndCoplanarPoint(
+                    new THREE.Vector3(0, sinT, cosT), new THREE.Vector3(W / 2, 0, 0));
+                // Height of the empty band the tilted board leaves at the top
+                // of the canvas — the marquee (title / messages) is centred
+                // there by layoutBoardWrap().
+                let maxNdcY = -Infinity;
+                for (const p of pts) {
+                    v.copy(p).project(this.camera);
+                    maxNdcY = Math.max(maxNdcY, v.y);
+                }
+                this.titleBand = (1 - maxNdcY) / 2 * H;
+            }
+
+            screenToCell(px, py) {
+                // Raycast the pointer through the perspective camera onto the
+                // TILTED board plane, then convert the world hit back to
+                // board-local pixels (invert the backwards tilt) and from there
+                // to phaser's y-down cell coords. (With perspective, rays really
+                // do pass through the camera position — a plain raycast is exact.)
+                const W = this.boardWidth, H = this.boardHeight;
+                this._raycaster.setFromCamera(new THREE.Vector2(
+                    (px / W) * 2 - 1,
+                    1 - (py / H) * 2), this.camera);
+                const hit = new THREE.Vector3();
+                if (!this._raycaster.ray.intersectPlane(this._boardPlane, hit)) return [-1, -1];
+                const th = this.boardTilt;
+                const ly = hit.y * Math.cos(th) - hit.z * Math.sin(th);
+                const pitch = this.cellSize + this.gap;
+                return [Math.floor(hit.x / pitch), Math.floor((H - ly) / pitch)];
+            }
+
+            // ----------------------------------------------
+            // Background grid (baked dpr-crisp, like createBackgroundGrid)
+            // ----------------------------------------------
+            createBackgroundGrid() {
+                if (this.gridMesh) {
+                    this.boardGroup.remove(this.gridMesh);
+                    this.gridMesh.material.map.dispose();
+                    this.gridMesh.material.dispose();
+                    this.gridMesh.geometry.dispose();
+                }
+                const W = this.boardWidth, H = this.boardHeight;
+                const dpr = currentDpr();
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.max(1, Math.round(W * dpr));
+                canvas.height = Math.max(1, Math.round(H * dpr));
+                const ctx = canvas.getContext('2d');
+                ctx.scale(dpr, dpr);
+                ctx.fillStyle = '#0e1118';
+                ctx.fillRect(0, 0, W, H);
+                const radius = Math.max(1, Math.round(this.cellSize * 0.21));
+                for (let y = 0; y < BOARD_HEIGHT; y++) {
+                    for (let x = 0; x < BOARD_WIDTH; x++) {
+                        const px = x * (this.cellSize + this.gap);
+                        const py = y * (this.cellSize + this.gap);
+                        ctx.beginPath();
+                        roundRectPath(ctx, px, py, this.cellSize, this.cellSize, radius);
+                        ctx.fillStyle = '#171b24';
+                        ctx.fill();
+                        ctx.lineWidth = 1;
+                        ctx.strokeStyle = '#242a37';
+                        ctx.stroke();
+                    }
+                }
+                const tex = new THREE.CanvasTexture(canvas);
+                tex.colorSpace = THREE.SRGBColorSpace;
+                this.gridMesh = new THREE.Mesh(
+                    new THREE.PlaneGeometry(W, H),
+                    new THREE.MeshBasicMaterial({ map: tex }));
+                // Sit the grid just behind the tile backs so cubes visually
+                // stand ON the board plane.
+                this.gridMesh.position.set(W / 2, H / 2, -(this.cellSize * 0.45 + 1));
+                this.boardGroup.add(this.gridMesh);
+            }
+
+            // ----------------------------------------------
+            // Board rendering (diffing port of Phaser render())
+            // ----------------------------------------------
+            _destroySprite(key) {
+                const s = this.sprites[key];
+                if (!s) return;
+                killTweensOf(s);
+                this.boardGroup.remove(s);
+                delete this.sprites[key];
+            }
+
+            render() {
+                const curGrid = this.logic.grid;
+                const prevGrid = this.prevGrid;
+                const curFalling = this.logic.current
+                    ? this.logic.cells(this.logic.current).map(([x, y]) => `${x},${y}`)
+                    : [];
+
+                // --- Board cells: only update what changed ---
+                for (let y = 0; y < BOARD_HEIGHT; y++) {
+                    for (let x = 0; x < BOARD_WIDTH; x++) {
+                        const cur = curGrid[y][x];
+                        const prev = prevGrid ? prevGrid[y][x] : undefined;
+                        if (cur === prev) continue;
+                        const key = `${x},${y}`;
+                        this._destroySprite(key);
+                        if (cur !== null) this.drawTile(x, y, cur);
+                    }
+                }
+
+                // --- Falling piece: clear old positions, draw new ones ---
+                for (const key of this.prevFalling) {
+                    this._destroySprite(`f${key}`);
+                }
+                for (const key of curFalling) {
+                    this.drawTile(...key.split(',').map(Number), this.logic.current.value, true, 'f');
+                }
+
+                // Safety: make sure every non-null cell has a sprite.
+                for (let y = 0; y < BOARD_HEIGHT; y++) {
+                    for (let x = 0; x < BOARD_WIDTH; x++) {
+                        const key = `${x},${y}`;
+                        if (curGrid[y][x] !== null && !this.sprites[key]) {
+                            this.drawTile(x, y, curGrid[y][x]);
+                        }
+                    }
+                }
+
+                // Snapshot grid for next diff (shallow row copy is enough — values are primitives)
+                this.prevGrid = curGrid.map(row => row.slice());
+                this.prevFalling = curFalling;
+            }
+
+            drawTile(x, y, value, isFalling = false, keyPrefix = '') {
+                const [posX, posY] = this._cellCenter(x, y);
+                const g = this.theme.createTile(value, this.cellSize);
+                // Clone materials per tile instance: animations (clear-fade, falling
+                // alpha) mutate opacity, which must never leak into the shared
+                // per-value prototype materials.
+                g.traverse(n => { if (n.isMesh) n.material = n.material.clone(); });
+                if (isFalling) setGroupOpacity(g, 0.8);
+                g.position.set(posX, posY, isFalling ? 4 : 0);
+                this.boardGroup.add(g);
+                this.sprites[`${keyPrefix}${x},${y}`] = g;
+            }
+
+            animateMerge(x, y, value) {
+                const key = `${x},${y}`;
+                const img = this.sprites[key];
+                if (!img) return;
+                killTweensOf(img);
+                addTween({
+                    target: img,
+                    to: { scale: 1.15 },
+                    duration: ANIMATION_TIMINGS.MERGE,
+                    yoyo: true
+                });
+            }
+
+            animateClearRows(rows) {
+                rows.forEach(y => {
+                    for (let x = 0; x < BOARD_WIDTH; x++) {
+                        const key = `${x},${y}`;
+                        const img = this.sprites[key];
+                        if (!img) continue;
+
+                        // Do NOT delete from this.sprites here.
+                        // The entry stays until the object is actually removed.
+                        addTween({
+                            target: img,
+                            to: { scale: 0.2, opacity: 0 },
+                            duration: ANIMATION_TIMINGS.CLEAR,
+                            ease: Ease.quadIn,
+                            onComplete: () => {
+                                this.boardGroup.remove(img);
+                                delete this.sprites[key];
+                            }
+                        });
+                    }
+                });
+            }
+
+            handleGridReplaced() {
+                // Kill any in-flight tweens (clear-shrink, merge-pulse) so we don't
+                // leave orphaned targets.
+                for (const s of Object.values(this.sprites)) killTweensOf(s);
+
+                // Remove every tracked group (board + falling).
+                for (const key of Object.keys(this.sprites)) {
+                    this.boardGroup.remove(this.sprites[key]);
+                    delete this.sprites[key];
+                }
+
+                // Invalidate the diff cache → next render() redraws the entire board.
+                this.prevGrid = null;
+                this.prevFalling = [];
+                this.hideBomb();
+            }
+
+            // ----------------------------------------------
+            // Bomb rendering
+            // ----------------------------------------------
+            _buildBombVisual() {
+                const g = new THREE.Group();
+                const mat = new THREE.MeshStandardMaterial({
+                    color: BOMB_COLOR,
+                    emissive: BOMB_COLOR,
+                    emissiveIntensity: 0.35,
+                    roughness: 0.4,
+                    metalness: 0.2
+                });
+                const cube = new THREE.Mesh(unitCubeGeo, mat);
+                cube.scale.setScalar(this.cellSize * 0.9);
+                g.add(cube);
+                const tex = makeTextTexture(['💣'], {
+                    width: this.cellSize, height: this.cellSize,
+                    fontPx: Math.max(4, Math.round(this.cellSize * 0.55)),
+                    color: BOMB_TEXT_COLOR
+                });
+                const label = new THREE.Mesh(unitPlaneGeo,
+                    new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
+                label.scale.setScalar(this.cellSize);
+                label.position.z = this.cellSize * 0.46;
+                g.add(label);
+                return g;
+            }
+
+            showBombAt(x, y) {
+                this.hideBomb();
+                const [posX, posY] = this._cellCenter(x, y);
+                const g = this._buildBombVisual();
+                g.position.set(posX, posY, 8);
+                setGroupOpacity(g, 0.9);
+                this.boardGroup.add(g);
+                this.bombGroup = g;
+                // Pulsing animation
+                addTween({
+                    target: g, to: { scale: 1.1 },
+                    duration: 400, yoyo: true, repeat: -1
+                });
+            }
+
+            moveBombTo(x, y) {
+                if (!this.bombGroup) return;
+                const [posX, posY] = this._cellCenter(x, y);
+                const g = this.bombGroup;
+                killTweensOf(g);
+                addTween({
+                    target: g, to: { x: posX, y: posY }, duration: 60,
+                    onComplete: () => {
+                        // Resume pulse
+                        if (this.bombGroup === g) {
+                            addTween({ target: g, to: { scale: 1.1 }, duration: 400, yoyo: true, repeat: -1 });
+                        }
+                    }
+                });
+            }
+
+            hideBomb() {
+                if (this.bombGroup) {
+                    killTweensOf(this.bombGroup);
+                    this.boardGroup.remove(this.bombGroup);
+                }
+                this.bombGroup = null;
+            }
+
+            animateBombExplosion(x, y, rows) {
+                const [posX, posY] = this._cellCenter(x, y);
+                const flash = this._buildBombVisual();
+                flash.position.set(posX, posY, 12);
+                flash.scale.setScalar(0.5);
+                this.boardGroup.add(flash);
+                addTween({
+                    target: flash, to: { scale: 3, opacity: 0 },
+                    duration: ANIMATION_TIMINGS.BOMB_EXPLODE,
+                    ease: Ease.quadOut,
+                    onComplete: () => this.boardGroup.remove(flash)
+                });
+            }
+
+            updateBombUI() {
+                const countEl = document.getElementById('bombCount');
+                if (countEl) countEl.textContent = this.logic.bombsAvailable;
+                const counterEl = document.getElementById('bombCounter');
+                if (counterEl) {
+                    counterEl.style.opacity = this.logic.bombsAvailable > 0 ? '1' : '0.5';
+                }
+            }
+
+            // ----------------------------------------------
+            // Input
+            // ----------------------------------------------
+            initPointerInput() {
+                const el = this.renderer.domElement;
+                el.addEventListener('pointerdown', (e) => {
+                    // First interaction → unlock AudioContext (same as keyboard path)
+                    if (!this._firstInteraction) {
+                        this._firstInteraction = true;
+                        this.audio._init();
+                    }
+                    // Only the FIRST finger owns the gesture; a second finger
+                    // must not overwrite the start position.
+                    if (!this._swiping) {
+                        this._swiping = true;
+                        this._swipePointer = e.pointerId;
+                        this._swipeRect = el.getBoundingClientRect();
+                        this._swipeStartX = e.clientX - this._swipeRect.left;
+                        this._swipeStartY = e.clientY - this._swipeRect.top;
+                        this._swipeCurX = this._swipeStartX;
+                        this._swipeCurY = this._swipeStartY;
+                        this._swipeStartT = performance.now();
+                        this._secondTouch = null;
+                    } else if (!this._secondTouch && e.pointerId !== this._swipePointer) {
+                        // A second finger landed → possible two-finger tap (rotate CCW)
+                        this._secondTouch = e.pointerId;
+                    }
+                });
+                el.addEventListener('pointermove', (e) => {
+                    if (this._swiping && e.pointerId === this._swipePointer && this._swipeRect) {
+                        this._swipeCurX = e.clientX - this._swipeRect.left;
+                        this._swipeCurY = e.clientY - this._swipeRect.top;
+                    }
+                });
+                el.addEventListener('pointerup', (e) => this.handlePointerUp(e));
+                el.addEventListener('pointercancel', (e) => {
+                    if (e.pointerId === this._swipePointer) this._resetSwipe();
+                });
+            }
+
+            _resetSwipe() {
+                this._swiping = false;
+                this._swipePointer = null;
+                this._secondTouch = null;
+                this._swipeRect = null;
+            }
+
+            handlePointerUp(e) {
+                if (!this._swiping) return;
+
+                // No gameplay input while paused (mirrors the keyboard path).
+                if (this.paused) {
+                    this._resetSwipe();
+                    return;
+                }
+
+                // Only the gesture-owning pointer's release counts.
+                const ownsGesture = e.pointerId === this._swipePointer;
+                if (!ownsGesture) {
+                    // The second finger lifted first: treat as a two-finger tap
+                    // only if the owning finger barely moved.
+                    const ownDx = this._swipeCurX - this._swipeStartX;
+                    const ownDy = this._swipeCurY - this._swipeStartY;
+                    if (Math.hypot(ownDx, ownDy) < SWIPE_MIN_DISTANCE) {
+                        this._resetSwipe();
+                        if (this.logic.bombActive) {
+                            this.logic.moveBomb(0, -1);          // up in bomb mode
+                        } else if (this.logic.rotate(-1)) {
+                            this.audio.playRotate();
+                        }
+                    }
+                    // Otherwise: ignore this release entirely; the owning
+                    // finger's pointerup still resolves the real gesture.
+                    return;
+                }
+
+                const rect = this._swipeRect || this.renderer.domElement.getBoundingClientRect();
+                const px = e.clientX - rect.left;
+                const py = e.clientY - rect.top;
+                const dx = px - this._swipeStartX;
+                const dy = py - this._swipeStartY;
+                const dt = performance.now() - this._swipeStartT;
+                const dist = Math.hypot(dx, dy);
+                this._resetSwipe();
+
+                // Two-finger tap (second finger still down when the first lifts) → rotate CCW
+                if (this._secondTouch) {
+                    if (dist < SWIPE_MIN_DISTANCE) {
+                        if (this.logic.bombActive) {
+                            this.logic.moveBomb(0, -1);          // up in bomb mode
+                        } else if (this.logic.rotate(-1)) {
+                            this.audio.playRotate();
+                        }
+                    }
+                    return;
+                }
+
+                // ---- Bomb mode: tap places the bomb ----
+                if (this.logic.bombActive && dist < SWIPE_MIN_DISTANCE) {
+                    const [cellX, cellY] = this.screenToCell(px, py);
+                    if (cellX >= 0 && cellX < BOARD_WIDTH && cellY >= 0 && cellY < BOARD_HEIGHT) {
+                        this.logic.bombX = cellX;
+                        this.logic.bombY = cellY;
+                        this.logic.emit('bombMove', cellX, cellY);   // move cursor to tap target
+                    }
+                    this.logic.placeBomb();
+                    return;
+                }
+
+                if (dist < SWIPE_MIN_DISTANCE) return;           // too short – treat as tap
+
+                // --- Decide direction ---
+                const horizontal = Math.abs(dx) > Math.abs(dy) * SWIPE_RATIO;
+                const vertical = !horizontal;
+
+                if (this.logic.bombActive) {
+                    // ---- Bomb mode gestures ----
+                    if (horizontal && dx < 0) this.logic.moveBomb(-1, 0);
+                    else if (horizontal && dx > 0) this.logic.moveBomb(1, 0);
+                    else if (vertical && dy < 0) this.logic.moveBomb(0, -1);
+                    else if (vertical && dy > 0) this.logic.moveBomb(0, 1);
+                    return;
+                }
+
+                // ---- Normal piece mode ----
+                if (horizontal && dx < 0) {
+                    if (this.logic.move(-1, 0)) this.audio.playMove();
+                } else if (horizontal && dx > 0) {
+                    if (this.logic.move(1, 0)) this.audio.playMove();
+                }
+                else if (vertical && dy < 0) {
+                    // Up-swipe → rotate clockwise (same as ↑ / X)
+                    if (this.logic.rotate(1)) this.audio.playRotate();
+                }
+                else if (vertical && dy > 0) {
+                    // Down-swipe:
+                    //   quick & long  → hard drop (same as Space)
+                    //   slow / short  → soft drop (one step, same as ↓)
+                    const isHardDrop = dist > SWIPE_MIN_DISTANCE * 2 && dt < SWIPE_MAX_TIME;
+                    if (isHardDrop) {
+                        this.logic.hardDrop();
+                        this.audio.playHardDrop();
+                    } else {
+                        const moved = this.logic.move(0, 1);
+                        if (moved) this.audio.playSoftDrop();
+                    }
+                }
+            }
+
+            handleKeyPress(event) {
+                const key = event.key.toLowerCase();
+                if (!this._firstInteraction) { this._firstInteraction = true; this.audio._init(); }
+
+                if (this.helpOpen) {
+                    if (key === 'p' || key === 'escape' || key === 'h') {
+                        event.preventDefault();
+                        this.closeHelp();
+                    }
+                    return;
+                }
+                if (key === 'p') {
+                    this.togglePause();
+                    return;
+                }
+                if (key === 'h') {
+                    this.openHelp();
+                    return;
+                }
+                if (this.paused) return;
+
+                const gameKeys = ['arrowleft', 'arrowright', 'arrowdown', 'arrowup', ' ', 'x', 'z', 'r', 'b', 'escape'];
+                const arrowKeys = ['arrowleft', 'arrowright', 'arrowdown'];
+                if (gameKeys.includes(key)) {
+                    event.preventDefault();
+                }
+
+                if (!arrowKeys.includes(key) && event.repeat) return;
+
+                // ---- Bomb mode: route keys to the bomb instead of the piece ----
+                if (this.logic.bombActive) {
+                    if (key === 'arrowleft') { this.logic.moveBomb(-1, 0); }
+                    else if (key === 'arrowright') { this.logic.moveBomb(1, 0); }
+                    else if (key === 'arrowdown') { this.logic.moveBomb(0, 1); }
+                    else if (key === 'arrowup' || key === 'x') { this.logic.moveBomb(0, -1); }
+                    else if (key === ' ') { this.logic.placeBomb(); }
+                    else if (key === 'escape' || key === 'b') { this.logic.cancelBomb(); }
+                    else if (key === 'r') { this.restart(); }
+                    return;
+                }
+
+                // ---- Normal piece mode ----
+                if (key === 'b') {
+                    if (this.logic.startBomb()) {
+                        // bomb activated
+                    }
+                    return;
+                }
+                if (key === 'arrowleft') { this.logic.move(-1, 0); this.audio.playMove(); }
+                else if (key === 'arrowright') { this.logic.move(1, 0); this.audio.playMove(); }
+                else if (key === 'arrowdown') {
+                    const moved = this.logic.move(0, 1); if (moved)
+                        this.audio.playSoftDrop();
+                }
+                else if (key === 'arrowup' || key === 'x') { if (this.logic.rotate(1)) this.audio.playRotate(); }
+                else if (key === 'z') { if (this.logic.rotate(-1)) this.audio.playRotate(); }
+                else if (key === ' ') { this.logic.hardDrop(); this.audio.playHardDrop(); }
+                else if (key === 'r') { this.restart(); }
+            }
+
+            restart() {
+                document.getElementById('gameover').classList.remove('show');
+                document.getElementById('titleDisplay').classList.remove('show-msg');
+                this.hideBomb();
+                this.handleGridReplaced();
+                this.logic.newGame();
+            }
+
+            // ----------------------------------------------
+            // Pause / help (same behaviour as the Phaser scene)
+            // ----------------------------------------------
+            resumeGame() {
+                this.paused = false;
+                this.audio.resume();
+                this.audio.playPause(true);
+                this.logic.emit('startFall');
+                document.getElementById('paused').classList.remove('show');
+            }
+
+            pauseGame() {
+                this.paused = true;
+                this.audio.playPause(false);
+                this.audio.suspend();
+                this.logic.emit('stopFall');
+                document.getElementById('paused').classList.add('show');
+            }
+
+            togglePause() {
+                if (!this.logic.running) return;
+                if (this.paused) this.resumeGame();
+                else this.pauseGame();
+            }
+
+            openHelp() {
+                if (this.helpOpen) return;
+                this.helpOpen = true;
+                if (this.logic.running && !this.paused) {
+                    this.helpAutoPaused = true;
+                    this.pauseGame();
+                }
+                // The help card replaces the paused board as the visible overlay.
+                document.getElementById('paused').classList.remove('show');
+                document.getElementById('help').classList.add('show');
+            }
+
+            closeHelp() {
+                if (!this.helpOpen) return;
+                this.helpOpen = false;
+                document.getElementById('help').classList.remove('show');
+                if (this.helpAutoPaused) {
+                    this.helpAutoPaused = false;
+                    this.resumeGame();
+                } else if (this.paused) {
+                    // Help was opened over a manual pause: restore the paused
+                    // board overlay that openHelp() hid.
+                    document.getElementById('paused').classList.add('show');
+                }
+            }
+
+            // ----------------------------------------------
+            // Themes
+            // ----------------------------------------------
+            cycleTheme() {
+                const names = Object.keys(THEMES);
+                const next = names[(names.indexOf(this.themeName) + 1) % names.length];
+                this.setTheme(next);
+            }
+
+            setTheme(name) {
+                if (!THEMES[name] || name === this.themeName) return;
+                this.themeName = name;
+                this.theme = THEMES[name];
+                try { localStorage.setItem('gravity2048-theme', name); } catch { }
+                document.getElementById('themeBtn').textContent = '🎨 Skin: ' + this.theme.name;
+                clearThemeCaches();
+                this.handleGridReplaced();
+                this.render();
+                if (this.lastNext) this.updateNextPreview(this.lastNext.type, this.lastNext.value);
+            }
+
+            // ----------------------------------------------
+            // DOM UI (same ids/behaviour as the Phaser version)
+            // ----------------------------------------------
+            updateNextPreview(type, value) {
+                this.lastNext = { type, value };
+                const blockEl = document.getElementById('nextBlock');
+                // Remove any old preview cells + label, keep the container
+                blockEl.innerHTML = '';
+                const nextEl = blockEl.parentElement;
+                const oldLabel = nextEl.querySelector('.preview-value');
+                if (oldLabel) oldLabel.remove();
+
+                const color = this.theme.previewColor ? this.theme.previewColor(value) : 'var(--accent)';
+                for (const [x, y] of SHAPES[type]) {
+                    const cell = document.createElement('div');
+                    cell.className = 'preview-cell';
+                    cell.style.gridColumn = x + 1;
+                    cell.style.gridRow = y + 1;
+                    cell.style.background = color;
+                    blockEl.appendChild(cell);
+                }
+                const label = document.createElement('div');
+                label.className = 'preview-value';
+                label.textContent = this.theme.previewLabel(value);
+                nextEl.appendChild(label);
+            }
+
+            updateScoreUI(score) {
+                document.getElementById('score').textContent = score.toLocaleString();
+            }
+
+            updateBestUI(best) {
+                document.getElementById('best').textContent = best.toLocaleString();
+            }
+
+            showGameOver(score, best) {
+                const overlay = document.getElementById('gameover');
+                document.getElementById('finalText').innerHTML = `Final Score: ${score.toLocaleString()}<br><hr>Best: ${best.toLocaleString()}`;
+                overlay.classList.add('show');
+            }
+
+            showMessage(label) {
+                const titleBox = document.getElementById('titleDisplay');
+                const msgText = titleBox.querySelector('.msg-text');
+                msgText.textContent = label;
+                titleBox.classList.add('show-msg');
+
+                if (this._cascadeTimer) clearTimeout(this._cascadeTimer);
+                this._cascadeTimer = setTimeout(() => {
+                    titleBox.classList.remove('show-msg');
+                    this._cascadeTimer = null;
+                }, ANIMATION_TIMINGS.CASCADE_MESSAGE);
+            }
+
+            // ----------------------------------------------
+            // Sizing / HiDPI / resize
+            // ----------------------------------------------
+            layoutBoardWrap() {
+                const boardWrap = document.querySelector('.board-wrap');
+                if (!boardWrap) return;
+                const pad = 9 / (window.devicePixelRatio || 1);
+                boardWrap.style.width = (this.boardWidth + pad * 2) + 'px';
+                boardWrap.style.height = (this.boardHeight + pad * 2) + 'px';
+                // Centre the marquee (title / messages) in the empty band the
+                // tilted board leaves at the top of the canvas. The band is
+                // measured in canvas px by applyCamera(); the canvas starts one
+                // --u-based padding below the board-wrap's inner edge.
+                const titleBox = document.getElementById('titleDisplay');
+                if (titleBox && this.titleBand !== undefined) {
+                    titleBox.style.top =
+                        `calc(${(this.titleBand / 2).toFixed(2)}px + 9 * var(--u))`;
+                }
+            }
+
+            handleResize() {
+                const { cell, gap } = measureCellAndGap();
+                const dpr = window.devicePixelRatio || 1;
+
+                // Bail out if nothing actually changed (cell size AND dpr).
+                if (cell === this.cellSize && gap === this.gap && dpr === this.lastDpr) return;
+
+                this.cellSize = cell;
+                this.gap = gap;
+                this.boardWidth = cell * BOARD_WIDTH + (BOARD_WIDTH - 1) * gap;
+                this.boardHeight = cell * BOARD_HEIGHT + (BOARD_HEIGHT - 1) * gap;
+
+                // setPixelRatio makes the backing store logical × dpr while the
+                // CSS size stays logical — three.js handles the supersampling.
+                this.renderer.setPixelRatio(currentDpr());
+                this.renderer.setSize(this.boardWidth, this.boardHeight);
+                this.applyCamera();
+                this.layoutBoardWrap();
+
+                this.createBackgroundGrid();
+                clearThemeCaches();
+                this.hideBomb();
+                this.handleGridReplaced();
+                if (this.logic.bombActive) {
+                    this.showBombAt(this.logic.bombX, this.logic.bombY);
+                }
+                this.render();
+
+                this.lastDpr = dpr;
+            }
+        }
+
+        // ========== Boot & Wiring ==========
+
+        function measureCellAndGap() {
+            // getBoundingClientRect() = fractional px; offsetWidth truncates to integers
+            // and shrank the canvas ~3% at 300% scaling.
+            const probe = document.createElement('div');
+            probe.style.cssText =
+                'position:absolute;visibility:hidden;width:var(--cell);height:var(--cell);';
+            document.body.appendChild(probe);
+            const cell = Math.round(probe.getBoundingClientRect().width * 1000) / 1000 || 40;
+            // --gap is a calc()/var() expression (UI-zoom aware), so read it via a probe too.
+            const gapProbe = document.createElement('div');
+            gapProbe.style.cssText =
+                'position:absolute;visibility:hidden;width:var(--gap);height:0;';
+            document.body.appendChild(gapProbe);
+            const gap = Math.round(gapProbe.getBoundingClientRect().width * 1000) / 1000 || 4;
+            document.body.removeChild(probe);
+            document.body.removeChild(gapProbe);
+            return { cell, gap };
+        }
+
+        const { cell: initialCell, gap: initialGap } = measureCellAndGap();
+        const view = new Gravity2048View(initialCell, initialGap);
+        view.init();
+
+        // Button listeners
+        document.getElementById('restart').addEventListener('click', () => view.restart());
+        document.getElementById('restartOverlay').addEventListener('click', () => view.restart());
+        document.getElementById('resumeBtn').addEventListener('click', () => view.togglePause());
+        document.getElementById('helpBtn').addEventListener('click', () => view.openHelp());
+        document.getElementById('helpClose').addEventListener('click', () => view.closeHelp());
+        document.getElementById('help').addEventListener('click', (e) => {
+            if (e.target !== e.currentTarget) return;   // only backdrop clicks close
+            view.closeHelp();
+        });
+
+        // ========== Responsive Resize Handling ==========
+        let resizeTimer = null;
+        const ro = new ResizeObserver(() => {
+            clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(() => view.handleResize(), 150);
+        });
+        ro.observe(document.body);
+    </script>
+</body>
+
+</html>
