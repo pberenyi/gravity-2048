@@ -455,6 +455,34 @@
             display: grid;
         }
 
+        /* Game over: red vignette that pulses behind the panel. */
+        #gameover {
+            background:
+                radial-gradient(ellipse at center,
+                    rgba(120, 8, 18, 0.28) 0%,
+                    rgba(90, 4, 12, 0.62) 55%,
+                    rgba(60, 0, 6, 0.9) 100%),
+                #080a0fcc;
+        }
+
+        #gameover::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border-radius: calc(10 * var(--u));
+            pointer-events: none;
+            background: radial-gradient(ellipse at center,
+                transparent 35%,
+                rgba(255, 30, 40, 0.22) 75%,
+                rgba(255, 20, 30, 0.4) 100%);
+            animation: vignettePulse 1.6s ease-in-out infinite;
+        }
+
+        @keyframes vignettePulse {
+            0%, 100% { opacity: 0.35; }
+            50% { opacity: 1; }
+        }
+
         .overlay h2 {
             font-size: calc(30 * var(--u));
             margin: 0 0 calc(6 * var(--u));
@@ -658,20 +686,31 @@
             BOMB_PLACE: 200
         };
 
+        // Neon ramp: saturated hues that pop against the dark board.
         const TILE_COLORS = {
-            2: 0xd9f99d,
-            4: 0xbef264,
-            8: 0xfde68a,
-            16: 0xfbbf24,
-            32: 0xfb923c,
-            64: 0xf97316,
-            128: 0xf43f5e,
-            256: 0xe879f9,
-            512: 0xc084fc,
-            1024: 0x818cf8,
-            2048: 0x60a5fa,
-            4096: 0x22d3ee
+            2: 0x39ff14,
+            4: 0x7cff00,
+            8: 0xccff00,
+            16: 0xffe600,
+            32: 0xffa300,
+            64: 0xff6a00,
+            128: 0xff2138,
+            256: 0xff007f,
+            512: 0xe800e8,
+            1024: 0x9d00ff,
+            2048: 0x2e5bff,
+            4096: 0x00e5ff
         };
+        // Darkened twin of each face colour — used for the cube skin's hard
+        // outer edges / casing. Computed once at boot (pure arithmetic).
+        const TILE_EDGE_COLORS = {};
+        for (const _k in TILE_COLORS) {
+            const _c = TILE_COLORS[_k];
+            const _r = ((_c >> 16) & 255) * 0.13 | 0;
+            const _g = ((_c >> 8) & 255) * 0.13 | 0;
+            const _b = (_c & 255) * 0.13 | 0;
+            TILE_EDGE_COLORS[_k] = (_r << 16) | (_g << 8) | _b;
+        }
         const BOMB_COLOR = 0xff3300;
         const BOMB_TEXT_COLOR = '#ffffff';
 
@@ -1080,6 +1119,7 @@
                     // Track blocks placed for bomb thresholds
                     this.checkBombThresholds();
 
+                    this.emit('land', [...newCells].map(k => k.split(',').map(Number)));
                     this.emit('render');
                     await this.resolveBoard(newCells, gen, true);
                     if (!this.running || this.generation !== gen) return;
@@ -1764,7 +1804,14 @@
                 dead: false,
                 onComplete: opts.onComplete || null,
             };
-            for (const k of Object.keys(tw.to)) tw.from[k] = getTweenProp(tw.target, k);
+            for (const k of Object.keys(tw.to)) {
+                const to = tw.to[k];
+                if (k === 'scale' && to && typeof to === 'object' && tw.target.scale) {
+                    tw.from[k] = { x: tw.target.scale.x, y: tw.target.scale.y, z: tw.target.scale.z };
+                } else {
+                    tw.from[k] = getTweenProp(tw.target, k);
+                }
+            }
             tweens.push(tw);
             return tw;
         }
@@ -1775,20 +1822,30 @@
 
         function getTweenProp(target, key) {
             if (key === 'scale') return target.scale ? target.scale.x : 1;
-            if (key === 'opacity') return target.userData.opacity !== undefined ? target.userData.opacity : 1;
+            if (key === 'opacity') {
+                if (target.isMaterial) return target.opacity;
+                return target.userData.opacity !== undefined ? target.userData.opacity : 1;
+            }
             if (key === 'x') return target.position.x;
             if (key === 'y') return target.position.y;
-            return 0;
+            return typeof target[key] === 'number' ? target[key] : 0;
         }
 
         function setTweenProp(target, key, v) {
-            if (key === 'scale') { if (target.scale) target.scale.setScalar(v); }
+            if (key === 'scale') {
+                if (!target.scale) return;
+                if (typeof v === 'number') target.scale.setScalar(v);
+                else { target.scale.x = v.x; target.scale.y = v.y; target.scale.z = v.z; }
+            }
             else if (key === 'opacity') setGroupOpacity(target, v);
             else if (key === 'x') target.position.x = v;
             else if (key === 'y') target.position.y = v;
+            else target[key] = v;   // generic numeric props (emissiveIntensity, ring scale…)
         }
 
         function setGroupOpacity(root, o) {
+            // Also accepts a bare material (for fading single sprites/bars).
+            if (root.isMaterial) { root.transparent = true; root.opacity = o; return; }
             root.userData.opacity = o;
             root.traverse(n => {
                 if (n.isMesh) {
@@ -1796,6 +1853,62 @@
                     n.material.opacity = o;
                 }
             });
+        }
+
+        // Additive glow sprite from a radial gradient texture (merge flash,
+        // sparks). Textures are cached per colour so bursts don't re-bake.
+        const _glowTexCache = new Map();
+        function getGlowTexture() {
+            if (_glowTexCache.has('glow')) return _glowTexCache.get('glow');
+            const c = document.createElement('canvas');
+            c.width = c.height = 64;
+            const ctx = c.getContext('2d');
+            const grd = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+            grd.addColorStop(0, 'rgba(255,255,255,1)');
+            grd.addColorStop(0.35, 'rgba(255,255,255,0.55)');
+            grd.addColorStop(1, 'rgba(255,255,255,0)');
+            ctx.fillStyle = grd;
+            ctx.fillRect(0, 0, 64, 64);
+            const tex = new THREE.CanvasTexture(c);
+            tex.colorSpace = THREE.SRGBColorSpace;
+            _glowTexCache.set('glow', tex);
+            return tex;
+        }
+
+        function makeGlowSprite(color, size) {
+            const m = new THREE.SpriteMaterial({
+                map: getGlowTexture(),
+                color,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                transparent: true
+            });
+            const sp = new THREE.Sprite(m);
+            sp.scale.setScalar(size);
+            return sp;
+        }
+
+        // Scanline strip texture: thin bright lines on a transparent gap,
+        // matching the marquee's CSS repeating-linear-gradient rhythm.
+        let _scanlineTex = null;
+        function getScanlineTexture() {
+            if (_scanlineTex) return _scanlineTex;
+            const c = document.createElement('canvas');
+            c.width = 8; c.height = 128;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = 'rgba(220, 245, 255, 1)';
+            // 2px line every 8px, centred in its cell so the pattern phase is
+            // symmetric about the texture midline.
+            for (let y = 3; y < 128; y += 8) ctx.fillRect(0, y, 8, 2);
+            const tex = new THREE.CanvasTexture(c);
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+            // Crisp lines: no mipmap blur, nearest sampling.
+            tex.generateMipmaps = false;
+            tex.minFilter = THREE.NearestFilter;
+            tex.magFilter = THREE.NearestFilter;
+            _scanlineTex = tex;
+            return tex;
         }
 
         function updateTweens(dtMs) {
@@ -1808,7 +1921,17 @@
                 if (t > 1) t = 1;
                 const e = tw.ease(t);
                 for (const k of Object.keys(tw.to)) {
-                    setTweenProp(tw.target, k, tw.from[k] + (tw.to[k] - tw.from[k]) * e);
+                    const to = tw.to[k], from = tw.from[k];
+                    if (to && typeof to === 'object') {
+                        // per-component tween (scale {x,y,z})
+                        setTweenProp(tw.target, k, {
+                            x: from.x + (to.x - from.x) * e,
+                            y: from.y + (to.y - from.y) * e,
+                            z: from.z + (to.z - from.z) * e
+                        });
+                    } else {
+                        setTweenProp(tw.target, k, from + (to - from) * e);
+                    }
                 }
                 if (t < 1) continue;
                 let restart = false;
@@ -1867,6 +1990,10 @@
             ctx.fillStyle = opts.color || '#ffffff';
             const lineH = opts.fontPx * 1.02;
             const startY = h / 2 - (lines.length - 1) * lineH / 2;
+            if (opts.glow) {
+                ctx.shadowColor = opts.glow;
+                ctx.shadowBlur = Math.round(opts.fontPx * 0.45);
+            }
             for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], w / 2, startY + i * lineH);
             const tex = new THREE.CanvasTexture(canvas);
             tex.colorSpace = THREE.SRGBColorSpace;
@@ -1900,6 +2027,19 @@
         const unitOrbGeo = new THREE.IcosahedronGeometry(1, 1);
         const unitRoofGeo = new THREE.ConeGeometry(0.62, 0.4, 4);
         const unitRingGeo = new THREE.TorusGeometry(1, 0.09, 10, 40);
+
+        // Classic bomb model parts (shared unit geometries, scaled per cell).
+        const bombGeo = {
+            body: new THREE.SphereGeometry(0.42, 24, 18),
+            cap: new THREE.CylinderGeometry(0.13, 0.16, 0.18, 12),
+            fuse: new THREE.TubeGeometry(
+                new THREE.CatmullRomCurve3([
+                    new THREE.Vector3(0, 0, 0),
+                    new THREE.Vector3(0.10, 0.14, 0),
+                    new THREE.Vector3(0.05, 0.30, 0),
+                    new THREE.Vector3(0.22, 0.42, 0)
+                ]), 12, 0.035, 6)
+        };
 
         function valueColor(v) { return TILE_COLORS[v] ?? 0x22d3ee; }
 
@@ -1936,14 +2076,29 @@
                 previewColor: v => hexCss(valueColor(v)),
                 createTile(value, cell) {
                     const g = new THREE.Group();
-                    const mat = themeCache(this, 'mat' + value, () =>
+                    // Neon cube: dark hard-edged casing peeking out behind a
+                    // smaller emissive face cube reads as a crisp chamfered
+                    // border with the face glowing.
+                    const casingMat = themeCache(this, 'case' + value, () =>
+                        new THREE.MeshStandardMaterial({
+                            color: TILE_EDGE_COLORS[value] ?? 0x0a0c10,
+                            roughness: 0.6,
+                            metalness: 0.4
+                        }));
+                    const casing = new THREE.Mesh(unitBoxGeo, casingMat);
+                    casing.scale.setScalar(cell * 0.94);
+                    g.add(casing);
+                    const faceMat = themeCache(this, 'mat' + value, () =>
                         new THREE.MeshStandardMaterial({
                             color: valueColor(value),
-                            roughness: 0.3,
-                            metalness: 0.15
+                            emissive: valueColor(value),
+                            emissiveIntensity: 0.55,
+                            roughness: 0.25,
+                            metalness: 0.1
                         }));
-                    const cube = new THREE.Mesh(unitCubeGeo, mat);
-                    cube.scale.setScalar(cell * 0.9);
+                    const cube = new THREE.Mesh(unitBoxGeo, faceMat);
+                    cube.scale.setScalar(cell * 0.86);
+                    cube.position.z = cell * 0.05; // front face (0.48) clears the casing (0.47)
                     g.add(cube);
                     const lines = tileLines(value);
                     const tex = themeCache(this, 'label' + value + '@' + currentDpr(), () =>
@@ -1952,12 +2107,13 @@
                             fontPx: lines.length > 1
                                 ? Math.min(22, Math.round(cell * 0.38))
                                 : Math.min(22, Math.max(Math.round(cell * 0.2), Math.round(cell * 0.45))),
-                            color: value >= 64 ? '#ffffff' : '#111111'
+                            color: value >= 64 ? '#ffffff' : '#05060a',
+                            glow: '#ffffff'
                         }));
                     const label = new THREE.Mesh(unitPlaneGeo,
                         new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
                     label.scale.setScalar(cell);
-                    label.position.z = cell * 0.46;
+                    label.position.z = cell * 0.5; // in front of the neon face (0.48)
                     g.add(label);
                     return g;
                 }
@@ -2140,6 +2296,7 @@
                 this.logic.on('render', () => this.render());
                 this.logic.on('spawn', (type, value) => this.updateNextPreview(type, value));
                 this.logic.on('merge', (x, y, value) => this.animateMerge(x, y, value));
+                this.logic.on('land', (cells) => this._landFx(cells));
                 this.logic.on('clearRows', (rows) => this.animateClearRows(rows));
                 this.logic.on('scoreUpdated', (score) => this.updateScoreUI(score));
                 this.logic.on('bestUpdated', (best) => this.updateBestUI(best));
@@ -2245,9 +2402,23 @@
 
                 // Render loop
                 let last = performance.now();
+                this._shake = null;   // { amp, until } camera shake state
                 const loop = (now) => {
                     updateTweens(now - last);
                     last = now;
+                    // Camera shake: decaying jitter applied on top of the
+                    // fitted camera pose each frame.
+                    if (this._shake) {
+                        const sh = this._shake;
+                        const t = (sh.until - performance.now()) / sh.dur;
+                        if (t <= 0) {
+                            this._shake = null;
+                        } else {
+                            const amp = sh.amp * t * t;
+                            this.camera.position.x += (Math.random() - 0.5) * 2 * amp;
+                            this.camera.position.y += (Math.random() - 0.5) * 2 * amp;
+                        }
+                    }
                     this.renderer.render(this.scene, this.camera);
                     requestAnimationFrame(loop);
                 };
@@ -2324,13 +2495,17 @@
                     this.camera.lookAt(center);
                     this.camera.updateProjectionMatrix();
                     this.camera.updateMatrixWorld(true);
-                    let maxR = 0;
+                    let maxRx = 0, maxRy = 0;
                     for (const p of pts) {
                         v.copy(p).project(this.camera);
-                        maxR = Math.max(maxR, Math.abs(v.x), Math.abs(v.y));
+                        maxRx = Math.max(maxRx, Math.abs(v.x)); maxRy = Math.max(maxRy, Math.abs(v.y)); // per-axis NDC extents
                     }
-                    if (maxR < 1e-6) break;
-                    dist *= maxR / 0.94;
+                    if (maxRx < 1e-6 && maxRy < 1e-6) break;
+                    // Fit each axis with its own target: vertical fills to 0.94 (board reaches
+                    // lower in the frame) while horizontal stays tighter at 0.98 so the near
+                    // (bottom) corners don't touch the frame edges. A single shared target let
+                    // the wider horizontal extent bind first, leaving dead space under the board.
+                    dist *= Math.max(maxRx / 0.98, maxRy / 0.94);
                 }
                 // Pointer picking plane = the tilted board front face.
                 this._boardPlane.setFromNormalAndCoplanarPoint(
@@ -2383,7 +2558,7 @@
                 ctx.scale(dpr, dpr);
                 ctx.fillStyle = '#0e1118';
                 ctx.fillRect(0, 0, W, H);
-                const radius = Math.max(1, Math.round(this.cellSize * 0.21));
+                const radius = 0; // hard square cells to match the neon cube skin
                 for (let y = 0; y < BOARD_HEIGHT; y++) {
                     for (let x = 0; x < BOARD_WIDTH; x++) {
                         const px = x * (this.cellSize + this.gap);
@@ -2393,7 +2568,7 @@
                         ctx.fillStyle = '#171b24';
                         ctx.fill();
                         ctx.lineWidth = 1;
-                        ctx.strokeStyle = '#242a37';
+                        ctx.strokeStyle = '#2a3140';
                         ctx.stroke();
                     }
                 }
@@ -2485,10 +2660,160 @@
                     duration: ANIMATION_TIMINGS.MERGE,
                     yoyo: true
                 });
+                this._mergeBurst(x, y, value, img);
+            }
+
+            // Landing flash: a brief bright line under every landed cell that
+            // has a block beneath it (or sits on the board floor).
+            _landFx(cells) {
+                if (!cells || !cells.length) return;
+                const cell = this.cellSize;
+                const grp = new THREE.Group();
+                grp.position.set(0, 0, cell * 0.5);
+                this.boardGroup.add(grp);
+                let any = false;
+
+                const cellSet = new Set(cells.map(([x, y]) => `${x},${y}`));
+                for (const [x, y] of cells) {
+                    // Bottom cells of the piece AND actually supported: no
+                    // piece cell below, and something solid underneath
+                    // (grid block or the board floor).
+                    if (cellSet.has(`${x},${y + 1}`)) continue;
+                    const supported = y >= BOARD_HEIGHT - 1 || this.logic.grid[y + 1]?.[x] !== null;
+                    if (!supported) continue;
+                    any = true;
+                    const [px, py] = this._cellCenter(x, y);
+                    const lineY = py - cell * 0.55; // just below the tile's bottom edge
+                    const lineMat = new THREE.MeshBasicMaterial({
+                        color: 0xd8fbff, transparent: true, opacity: 1,
+                        blending: THREE.AdditiveBlending, depthWrite: false
+                    });
+                    const line = new THREE.Mesh(unitPlaneGeo, lineMat);
+                    line.scale.set(cell * 1.05, cell * 0.09, 1);
+                    line.position.set(px, lineY, 0.5);
+                    grp.add(line);
+                    addTween({
+                        target: lineMat,
+                        to: { opacity: 0 },
+                        duration: 220,
+                        delay: 60,
+                        ease: Ease.quadIn,
+                        onComplete: () => { lineMat.dispose(); }
+                    });
+                    // Line springs down slightly as it fades.
+                    addTween({
+                        target: line,
+                        to: { y: lineY - cell * 0.12 },
+                        duration: 220,
+                        delay: 60,
+                        ease: Ease.quadIn
+                    });
+                }
+                if (!any) { this.boardGroup.remove(grp); return; }
+                addTween({
+                    target: grp,
+                    to: { opacity: 0 },
+                    duration: 1,
+                    delay: 320,
+                    onComplete: () => this.boardGroup.remove(grp)
+                });
+            }
+
+            // Neon ring + additive glow burst + emissive spike on a merged tile.
+            _mergeBurst(x, y, value, img) {
+                const [posX, posY] = this._cellCenter(x, y);
+                const cell = this.cellSize;
+                const col = valueColor(value);
+                const grp = new THREE.Group();
+                grp.position.set(posX, posY, cell * 0.55);
+
+                // Two rings: a fat, fully-opaque outer ring (the flash edge)
+                // and a thinner inner one for depth.
+                const outerRingMat = new THREE.MeshBasicMaterial({
+                    color: col, transparent: true, opacity: 1,
+                    blending: THREE.AdditiveBlending, depthWrite: false,
+                    side: THREE.DoubleSide
+                });
+                const outerRing = new THREE.Mesh(unitRingGeo, outerRingMat);
+                outerRing.scale.set(cell * 0.34, cell * 0.34, cell * 0.16); // fat tube
+                grp.add(outerRing);
+                const innerRingMat = new THREE.MeshBasicMaterial({
+                    color: 0xffffff, transparent: true, opacity: 0.9,
+                    blending: THREE.AdditiveBlending, depthWrite: false,
+                    side: THREE.DoubleSide
+                });
+                const ring = new THREE.Mesh(unitRingGeo, innerRingMat);
+                ring.scale.set(cell * 0.3, cell * 0.3, cell * 0.06);
+                grp.add(ring);
+
+                const glow = makeGlowSprite(col, cell * 0.8);
+                glow.position.z = 1;
+                grp.add(glow);
+                this.boardGroup.add(grp);
+
+                const dur = Math.max(280, ANIMATION_TIMINGS.MERGE * 2);
+                // Hold at full opacity briefly, then a fast fade — reads as a
+                // flash rather than a soft ripple.
+                addTween({
+                    target: outerRing,
+                    to: { scale: { x: cell * 1.3, y: cell * 1.3, z: cell * 0.16 } },
+                    duration: dur,
+                    ease: Ease.quadOut,
+                    onComplete: () => {
+                        this.boardGroup.remove(grp);
+                        outerRingMat.dispose();
+                        innerRingMat.dispose();
+                    }
+                });
+                addTween({
+                    target: ring,
+                    to: { scale: { x: cell * 1.15, y: cell * 1.15, z: cell * 0.06 } },
+                    duration: dur,
+                    ease: Ease.quadOut
+                });
+                addTween({
+                    target: outerRingMat,
+                    to: { opacity: 0 },
+                    duration: dur,
+                    delay: dur * 0.45,
+                    ease: Ease.quadIn
+                });
+                addTween({
+                    target: innerRingMat,
+                    to: { opacity: 0 },
+                    duration: dur * 0.8,
+                    ease: Ease.quadIn
+                });
+                addTween({
+                    target: glow,
+                    to: { scale: cell * 2.4 },
+                    duration: dur,
+                    ease: Ease.quadOut
+                });
+                addTween({
+                    target: glow.material,
+                    to: { opacity: 0 },
+                    duration: dur,
+                    ease: Ease.quadIn
+                });
+                // Emissive spike: brighten then relax back to the theme default.
+                img.traverse(n => {
+                    if (n.isMesh && n.material.emissive && n.material.emissiveIntensity !== undefined) {
+                        killTweensOf(n.material);
+                        n.material.emissiveIntensity = 2.2;
+                        addTween({
+                            target: n.material,
+                            to: { emissiveIntensity: 0.55 },
+                            duration: dur * 1.6,
+                            ease: Ease.quadOut
+                        });
+                    }
+                });
             }
 
             animateClearRows(rows) {
                 rows.forEach(y => {
+                    this._clearRowFx(y);
                     for (let x = 0; x < BOARD_WIDTH; x++) {
                         const key = `${x},${y}`;
                         const img = this.sprites[key];
@@ -2508,6 +2833,74 @@
                         });
                     }
                 });
+            }
+
+            // Neon scanline sweep + spark shower along a clearing row.
+            _clearRowFx(y) {
+                const cell = this.cellSize;
+                const W = this.boardWidth;
+                const pitch = cell + this.gap;
+                const [, posY] = this._cellCenter(0, y);
+                const grp = new THREE.Group();
+                grp.position.set(0, 0, cell * 0.5);
+                this.boardGroup.add(grp);
+
+                // Scanline: a stack of thin glowing lines (marquee-style)
+                // instead of one thick bar.
+                const barMat = new THREE.MeshBasicMaterial({
+                    color: 0xc6f4ff, map: getScanlineTexture(),
+                    transparent: true, opacity: 1,
+                    blending: THREE.AdditiveBlending, depthWrite: false,
+                    side: THREE.DoubleSide
+                });
+                // 12 line-cycles per repeat; 2 repeats over a 1.5-cell strip
+                // keeps the line phase centred on the plane's midline.
+                const cycles = 12;
+                barMat.map.repeat.set(1, 2);
+                const stripH = cell * 1.5;
+                const bar = new THREE.Mesh(unitPlaneGeo, barMat);
+                bar.scale.set(W * 1.1, stripH, 1);
+                bar.position.set(W / 2, posY, 0);
+                grp.add(bar);
+
+                // Sparks: one glow sprite per cell, flicked upward/outward.
+                const sparks = [];
+                for (let x = 0; x < BOARD_WIDTH; x++) {
+                    const px = x * pitch + cell / 2;
+                    const sp = makeGlowSprite(0xbdf6ff, cell * 0.5);
+                    sp.position.set(px, posY, 1);
+                    grp.add(sp);
+                    sparks.push({ sp, px, vy: cell * (1.5 + Math.random() * 2.5) });
+                }
+
+                const dur = Math.max(380, ANIMATION_TIMINGS.CLEAR * 1.2);
+                // No positional drift: the sweep stays centred on the row.
+                addTween({
+                    target: barMat,
+                    to: { opacity: 0 },
+                    duration: dur,
+                    delay: dur * 0.4,
+                    ease: Ease.quadIn,
+                    onComplete: () => {
+                        this.boardGroup.remove(grp);
+                        barMat.dispose();
+                    }
+                });
+                for (const s of sparks) {
+                    addTween({
+                        target: s.sp,
+                        to: { y: posY + s.vy },
+                        duration: dur,
+                        ease: Ease.quadOut
+                    });
+                    addTween({
+                        target: s.sp.material,
+                        to: { opacity: 0 },
+                        duration: dur,
+                        delay: dur * 0.25,
+                        ease: Ease.quadIn
+                    });
+                }
             }
 
             handleGridReplaced() {
@@ -2532,26 +2925,36 @@
             // ----------------------------------------------
             _buildBombVisual() {
                 const g = new THREE.Group();
-                const mat = new THREE.MeshStandardMaterial({
-                    color: BOMB_COLOR,
-                    emissive: BOMB_COLOR,
-                    emissiveIntensity: 0.35,
-                    roughness: 0.4,
-                    metalness: 0.2
-                });
-                const cube = new THREE.Mesh(unitCubeGeo, mat);
-                cube.scale.setScalar(this.cellSize * 0.9);
-                g.add(cube);
-                const tex = makeTextTexture(['💣'], {
-                    width: this.cellSize, height: this.cellSize,
-                    fontPx: Math.max(4, Math.round(this.cellSize * 0.55)),
-                    color: BOMB_TEXT_COLOR
-                });
-                const label = new THREE.Mesh(unitPlaneGeo,
-                    new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
-                label.scale.setScalar(this.cellSize);
-                label.position.z = this.cellSize * 0.46;
-                g.add(label);
+                const cell = this.cellSize;
+                // Body: dark sphere with a glossy highlight.
+                const body = new THREE.Mesh(bombGeo.body,
+                    new THREE.MeshStandardMaterial({
+                        color: 0x14161c,
+                        roughness: 0.35,
+                        metalness: 0.55
+                    }));
+                body.scale.setScalar(cell);
+                g.add(body);
+                // Fuse cap: small metal cylinder on top.
+                const cap = new THREE.Mesh(bombGeo.cap,
+                    new THREE.MeshStandardMaterial({
+                        color: 0x8a8f9c, roughness: 0.4, metalness: 0.8
+                    }));
+                cap.scale.setScalar(cell);
+                cap.position.set(cell * 0.297, cell * 0.297, 0); // 45° up-right from the body
+                cap.rotation.z = -Math.PI / 4;                    // align cylinder with the fuse
+                g.add(cap);
+                // Fuse: curved tube + glowing spark at the tip.
+                const fuse = new THREE.Mesh(bombGeo.fuse,
+                    new THREE.MeshStandardMaterial({
+                        color: 0x6b5a3e, roughness: 0.9, metalness: 0
+                    }));
+                fuse.scale.setScalar(cell);
+                fuse.position.set(cell * 0.38, cell * 0.38, 0);   // fuse starts at the cap tip
+                g.add(fuse);
+                const spark = makeGlowSprite(0xffd27d, cell * 0.35);
+                spark.position.set(cell * 0.58, cell * 0.78, cell * 0.05); // 45°-shifted fuse tip
+                g.add(spark);
                 return g;
             }
 
@@ -2594,18 +2997,59 @@
                 this.bombGroup = null;
             }
 
+            // Decaying camera shake (amp in board px).
+            _cameraShake(amp, dur) {
+                this._shake = { amp, dur, until: performance.now() + dur };
+            }
+
             animateBombExplosion(x, y, rows) {
                 const [posX, posY] = this._cellCenter(x, y);
+                const cell = this.cellSize;
+                this._cameraShake(cell * 0.35, 450);
+
+                const grp = new THREE.Group();
+                grp.position.set(posX, posY, 12);
+                this.boardGroup.add(grp);
+
+                // Core flash: old bomb-face blow-up.
                 const flash = this._buildBombVisual();
-                flash.position.set(posX, posY, 12);
                 flash.scale.setScalar(0.5);
-                this.boardGroup.add(flash);
+                grp.add(flash);
                 addTween({
                     target: flash, to: { scale: 3, opacity: 0 },
                     duration: ANIMATION_TIMINGS.BOMB_EXPLODE,
-                    ease: Ease.quadOut,
-                    onComplete: () => this.boardGroup.remove(flash)
+                    ease: Ease.quadOut
                 });
+
+                // Hot glow bloom.
+                const glow = makeGlowSprite(0xffb347, cell * 1.2);
+                glow.position.z = 1;
+                grp.add(glow);
+                addTween({ target: glow, to: { scale: cell * 5 }, duration: 500, ease: Ease.quadOut });
+                addTween({ target: glow.material, to: { opacity: 0 }, duration: 500, delay: 120, ease: Ease.quadIn });
+
+                // Two expanding shockwave rings (orange + white).
+                for (const [col, target, z] of [[0xff6a00, cell * 4.5, 0.5], [0xffffff, cell * 3, 1]]) {
+                    const m = new THREE.MeshBasicMaterial({
+                        color: col, transparent: true, opacity: 1,
+                        blending: THREE.AdditiveBlending, depthWrite: false,
+                        side: THREE.DoubleSide
+                    });
+                    const ring = new THREE.Mesh(unitRingGeo, m);
+                    ring.position.z = z;
+                    ring.scale.set(cell * 0.25, cell * 0.25, cell * 0.08);
+                    grp.add(ring);
+                    addTween({
+                        target: ring,
+                        to: { scale: { x: target, y: target, z: cell * 0.08 } },
+                        duration: 450,
+                        ease: Ease.quadOut
+                    });
+                    addTween({ target: m, to: { opacity: 0 }, duration: 450, ease: Ease.quadIn });
+                }
+
+                // Children fade themselves; just reap the group afterwards.
+                setTimeout(() => this.boardGroup.remove(grp), 560);
             }
 
             updateBombUI() {
@@ -2942,6 +3386,26 @@
             }
 
             showGameOver(score, best) {
+                // Board-wide red flash + shake as the game ends.
+                this._cameraShake(this.cellSize * 0.25, 350);
+                const cell = this.cellSize;
+                const W = this.boardWidth, H = this.boardHeight;
+                const flashMat = new THREE.MeshBasicMaterial({
+                    color: 0xff1e28, transparent: true, opacity: 0.5,
+                    blending: THREE.AdditiveBlending, depthWrite: false
+                });
+                const flash = new THREE.Mesh(unitPlaneGeo, flashMat);
+                flash.scale.set(W * 1.4, H * 1.4, 1);
+                flash.position.set(W / 2, H / 2, cell * 0.6);
+                this.boardGroup.add(flash);
+                addTween({
+                    target: flashMat, to: { opacity: 0 },
+                    duration: 700, ease: Ease.quadIn,
+                    onComplete: () => {
+                        this.boardGroup.remove(flash);
+                        flashMat.dispose();
+                    }
+                });
                 const overlay = document.getElementById('gameover');
                 document.getElementById('finalText').innerHTML = `Final Score: ${score.toLocaleString()}<br><hr>Best: ${best.toLocaleString()}`;
                 overlay.classList.add('show');
@@ -3036,6 +3500,7 @@
         const { cell: initialCell, gap: initialGap } = measureCellAndGap();
         const view = new Gravity2048View(initialCell, initialGap);
         view.init();
+        // Removed debug hook.
 
         // Button listeners
         document.getElementById('restart').addEventListener('click', () => view.restart());
