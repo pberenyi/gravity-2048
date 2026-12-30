@@ -99,11 +99,19 @@
                 calc(64 * var(--u)));
             --board-w: 10;
             --board-h: 20;
-            --bg: #11131a;
-            --panel: #1b1f2a;
+            --bg: #0d0817;
+            --panel: #1d1528;
             --text: #f4f5f7;
-            --muted: #aeb4c2;
+            --muted: #b8a8d8;
             --accent: #7dd3fc;
+            /* Arcade cabinet palette */
+            --cabinet: #171021;
+            --cabinet-hi: #2a1e42;
+            --neon-pink: #ff2a6d;
+            --neon-cyan: #00e5ff;
+            --neon-amber: #ffd166;
+            --phosphor: #7dff6a;
+            --font-arcade: "Courier New", ui-monospace, SFMono-Regular, Menlo, monospace;
         }
 
         * {
@@ -112,10 +120,14 @@
             padding: 0;
         }
 
+        /* Arcade room: dark purple-black with a faint glow pooling under the
+           cabinet, as if the machine is lit by its own screen. */
         body {
             min-height: 100dvh;
             overflow-x: hidden;
-            background: radial-gradient(circle at 50% 0%, #252b3a 0, var(--bg) 52%);
+            background:
+                radial-gradient(ellipse 90% 55% at 50% 0%, #31144a 0%, var(--bg) 55%, #050308 100%),
+                var(--bg);
             color: var(--text);
             font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
             display: flex;
@@ -123,7 +135,20 @@
             padding: calc(24 * var(--u));
         }
 
+        body::after {
+            content: '';
+            position: fixed;
+            inset: auto 0 0 0;
+            height: 32vh;
+            background: radial-gradient(ellipse 60% 100% at 50% 100%,
+                rgba(0, 229, 255, 0.10), rgba(255, 42, 109, 0.06) 55%, transparent 75%);
+            pointer-events: none;
+            z-index: 0;
+        }
+
         .app {
+            position: relative;
+            z-index: 1;
             width: min(calc(920 * var(--u)), 100%);
         }
 
@@ -134,26 +159,58 @@
             margin-bottom: calc(15 * var(--u));
         }
 
+        /* LED score displays: recessed black panels, phosphor digits. */
         .stat {
-            background: var(--panel);
-            border: 1px solid #303747;
-            border-radius: calc(12 * var(--u));
+            position: relative;
+            background: #05070a;
+            border: 1px solid #000;
+            border-radius: calc(8 * var(--u));
+            box-shadow:
+                inset 0 0 calc(14 * var(--u)) rgba(0, 229, 255, 0.12),
+                inset 0 2px 4px #000,
+                0 1px 0 rgba(255, 255, 255, 0.08);
             padding: calc(9 * var(--u)) calc(14 * var(--u));
             text-align: center;
+            overflow: hidden;
+        }
+
+        .stat::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: repeating-linear-gradient(to bottom,
+                rgba(255, 255, 255, 0.04) 0 1px, transparent 1px calc(3 * var(--u)));
+            pointer-events: none;
         }
 
         .stat small {
             display: block;
-            color: var(--muted);
+            color: var(--neon-pink);
+            font-family: var(--font-arcade);
             font-size: calc(11 * var(--u));
+            font-weight: bold;
             text-transform: uppercase;
-            letter-spacing: .08em;
+            letter-spacing: .18em;
+            text-shadow: 0 0 calc(6 * var(--u)) rgba(255, 42, 109, 0.7);
         }
 
         .stat strong {
             display: block;
+            font-family: var(--font-arcade);
+            font-weight: bold;
             font-size: calc(22 * var(--u));
             margin-top: calc(2 * var(--u));
+            color: var(--phosphor);
+            text-shadow:
+                0 0 calc(6 * var(--u)) rgba(125, 255, 106, 0.8),
+                0 0 calc(16 * var(--u)) rgba(125, 255, 106, 0.35);
+        }
+
+        .stat:nth-child(2) strong {
+            color: var(--neon-amber);
+            text-shadow:
+                0 0 calc(6 * var(--u)) rgba(255, 209, 102, 0.8),
+                0 0 calc(16 * var(--u)) rgba(255, 209, 102, 0.35);
         }
 
         /* ---- Arcade-style marquee: the title / message panel floats in the
@@ -199,23 +256,38 @@
         }
 
         .title-box h1 {
-            font-size: calc(0.7 * var(--cell));
-            letter-spacing: -.03em;
+            font-family: var(--font-arcade);
+            font-weight: bold;
+            font-size: calc(0.62 * var(--cell));
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
             margin: 0;
             transition: opacity 0.25s ease;
-            background: linear-gradient(180deg, #e0f5ff 0%, var(--accent) 55%, #3b82f6 115%);
+            background: linear-gradient(180deg, #ffffff 0%, var(--neon-cyan) 45%, var(--neon-pink) 115%);
             -webkit-background-clip: text;
             background-clip: text;
             color: transparent;
-            filter: drop-shadow(0 0 calc(0.12 * var(--cell)) rgba(125, 211, 252, 0.6));
+            filter: drop-shadow(0 0 calc(0.14 * var(--cell)) rgba(0, 229, 255, 0.55));
+            animation: neonFlicker 6s linear infinite;
+        }
+
+        @keyframes neonFlicker {
+            0%, 100% { opacity: 1; }
+            92% { opacity: 1; }
+            93% { opacity: 0.55; }
+            94% { opacity: 1; }
+            96% { opacity: 0.75; }
+            97% { opacity: 1; }
         }
 
         .title-box .subtitle {
-            color: var(--muted);
-            font-size: calc(0.32 * var(--cell));
+            color: var(--neon-amber);
+            font-family: var(--font-arcade);
+            font-size: calc(0.26 * var(--cell));
             margin-top: calc(0.06 * var(--cell));
             text-transform: uppercase;
-            letter-spacing: 0.22em;
+            letter-spacing: 0.3em;
+            text-shadow: 0 0 calc(8 * var(--u)) rgba(255, 209, 102, 0.6);
             transition: opacity 0.25s ease;
         }
 
@@ -278,13 +350,47 @@
             align-items: flex-start;
         }
 
+        /* Cabinet screen bezel. The 9*u padding is load-bearing (JS sets the
+           wrap size and overlay inset from it), so the bezel is visual only:
+           a thick-looking frame via border + shadows, and a glass overlay
+           (::before) sitting over the canvas. */
         .board-wrap {
             position: relative;
             padding: calc(9 * var(--u));
-            background: #090b10;
-            border: 1px solid #343b4c;
-            border-radius: calc(15 * var(--u));
-            box-shadow: 0 calc(20 * var(--u)) calc(60 * var(--u)) #0008;
+            background: linear-gradient(180deg, var(--cabinet-hi), var(--cabinet) 30%, #0b0714);
+            border: calc(2 * var(--u)) solid #000;
+            border-radius: calc(18 * var(--u));
+            box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 0.14),
+                inset 0 calc(-6 * var(--u)) calc(12 * var(--u)) rgba(0, 0, 0, 0.55),
+                0 calc(20 * var(--u)) calc(60 * var(--u)) #000c,
+                0 0 calc(40 * var(--u)) rgba(255, 42, 109, 0.18),
+                0 0 calc(70 * var(--u)) rgba(0, 229, 255, 0.12);
+        }
+
+        /* CRT glass over the canvas only (inset matches the padding): scanlines,
+           barrel vignette and a soft top glare. Below the title/overlays
+           (z 4/5), pointer-transparent so canvas input is unaffected. */
+        .board-wrap::before {
+            content: '';
+            position: absolute;
+            inset: calc(9 * var(--u));
+            z-index: 3;
+            border-radius: calc(10 * var(--u));
+            pointer-events: none;
+            background:
+                linear-gradient(180deg, rgba(255, 255, 255, 0.05), transparent 18%),
+                repeating-linear-gradient(to bottom,
+                    rgba(0, 0, 0, 0.16) 0 1px, transparent 1px calc(0.08 * var(--cell)));
+            box-shadow: inset 0 0 calc(0.8 * var(--cell)) rgba(0, 0, 0, 0.55);
+            animation: crtFlicker 4s linear infinite;
+        }
+
+        @keyframes crtFlicker {
+            0%, 100% { opacity: 1; }
+            48% { opacity: 1; }
+            50% { opacity: 0.86; }
+            52% { opacity: 1; }
         }
 
         #game {
@@ -295,21 +401,77 @@
             touch-action: none;
         }
 
+        /* Control deck beside the screen. */
         .side {
+            position: relative;
             width: var(--side-w);
             flex: 0 0 var(--side-w);
-            background: var(--panel);
-            border: 1px solid #303747;
-            border-radius: calc(15 * var(--u));
+            background: linear-gradient(180deg, var(--cabinet-hi), var(--cabinet) 35%, #0e0918);
+            border: calc(2 * var(--u)) solid #000;
+            border-radius: calc(18 * var(--u));
+            box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 0.12),
+                inset 0 calc(-8 * var(--u)) calc(14 * var(--u)) rgba(0, 0, 0, 0.5),
+                0 calc(16 * var(--u)) calc(44 * var(--u)) #000a;
             padding: calc(16 * var(--u));
         }
 
+        /* Corner screws on the control deck. */
+        .side::before {
+            content: '';
+            position: absolute;
+            inset: calc(6 * var(--u));
+            pointer-events: none;
+            background-image:
+                radial-gradient(circle, #8a7aa8 0 calc(1.5 * var(--u)), #1a1226 calc(2 * var(--u)) calc(3.5 * var(--u)), transparent calc(3.6 * var(--u))),
+                radial-gradient(circle, #8a7aa8 0 calc(1.5 * var(--u)), #1a1226 calc(2 * var(--u)) calc(3.5 * var(--u)), transparent calc(3.6 * var(--u))),
+                radial-gradient(circle, #8a7aa8 0 calc(1.5 * var(--u)), #1a1226 calc(2 * var(--u)) calc(3.5 * var(--u)), transparent calc(3.6 * var(--u))),
+                radial-gradient(circle, #8a7aa8 0 calc(1.5 * var(--u)), #1a1226 calc(2 * var(--u)) calc(3.5 * var(--u)), transparent calc(3.6 * var(--u)));
+            background-repeat: no-repeat;
+            background-size: calc(8 * var(--u)) calc(8 * var(--u));
+            background-position:
+                0 0,
+                calc(100% - 8 * var(--u)) 0,
+                0 calc(100% - 8 * var(--u)),
+                calc(100% - 8 * var(--u)) calc(100% - 8 * var(--u));
+            opacity: 0.8;
+        }
+
+        .cabinet-tag {
+            font-family: var(--font-arcade);
+            font-weight: bold;
+            font-size: calc(11 * var(--u));
+            letter-spacing: 0.2em;
+            text-transform: uppercase;
+            text-align: center;
+            color: var(--neon-cyan);
+            text-shadow: 0 0 calc(8 * var(--u)) rgba(0, 229, 255, 0.7);
+            margin-bottom: calc(12 * var(--u));
+        }
+
+        .cabinet-foot {
+            margin-top: calc(12 * var(--u));
+            font-family: var(--font-arcade);
+            font-size: calc(10 * var(--u));
+            letter-spacing: 0.15em;
+            text-transform: uppercase;
+            text-align: center;
+            color: #7d6fa0;
+        }
+
         .side h2 {
+            font-family: var(--font-arcade);
+            font-weight: bold;
+            color: var(--neon-amber);
+            text-shadow: 0 0 calc(8 * var(--u)) rgba(255, 209, 102, 0.55);
             margin: 0 0 calc(12 * var(--u));
             font-size: calc(15 * var(--u));
+            text-transform: uppercase;
+            letter-spacing: 0.12em;
         }
 
         .next {
+            position: relative;
             height: calc(100 * var(--u));
             display: flex;
             flex-direction: column;
@@ -317,9 +479,23 @@
             justify-content: center;
             gap: calc(6 * var(--u));
             margin-bottom: calc(15 * var(--u));
-            background: #11151e;
-            border-radius: calc(10 * var(--u));
-            border: 1px solid #303747;
+            background: #05070a;
+            border: 1px solid #000;
+            border-radius: calc(8 * var(--u));
+            box-shadow:
+                inset 0 0 calc(14 * var(--u)) rgba(255, 42, 109, 0.12),
+                inset 0 2px 4px #000,
+                0 1px 0 rgba(255, 255, 255, 0.08);
+            overflow: hidden;
+        }
+
+        .next::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: repeating-linear-gradient(to bottom,
+                rgba(255, 255, 255, 0.04) 0 1px, transparent 1px calc(3 * var(--u)));
+            pointer-events: none;
         }
 
         .next-block {
@@ -349,9 +525,13 @@
             gap: calc(10 * var(--u));
             margin-bottom: calc(15 * var(--u));
             padding: calc(10 * var(--u)) calc(12 * var(--u));
-            background: #11151e;
-            border-radius: calc(10 * var(--u));
-            border: 1px solid #303747;
+            background: #05070a;
+            border: 1px solid #000;
+            border-radius: calc(8 * var(--u));
+            box-shadow:
+                inset 0 0 calc(14 * var(--u)) rgba(255, 100, 0, 0.12),
+                inset 0 2px 4px #000,
+                0 1px 0 rgba(255, 255, 255, 0.08);
         }
 
         .bomb-counter .bomb-icon {
@@ -365,16 +545,19 @@
         }
 
         .bomb-counter .bomb-label {
+            font-family: var(--font-arcade);
             font-size: calc(10 * var(--u));
-            color: var(--muted);
+            color: var(--neon-pink);
             text-transform: uppercase;
-            letter-spacing: .08em;
+            letter-spacing: .15em;
         }
 
         .bomb-counter .bomb-count {
+            font-family: var(--font-arcade);
             font-size: calc(20 * var(--u));
-            font-weight: 800;
-            color: #f97316;
+            font-weight: bold;
+            color: #ff9a3c;
+            text-shadow: 0 0 calc(8 * var(--u)) rgba(255, 120, 0, 0.7);
         }
 
         .bomb-counter .bomb-hint {
@@ -383,30 +566,64 @@
             margin-top: calc(2 * var(--u));
         }
 
+        /* Chunky cabinet push-buttons: domed gradient, hard bottom edge,
+           press-in on :active. */
         button {
             width: 100%;
-            border: 1px solid #3b4558;
-            background: #252b38;
-            color: var(--text);
-            border-radius: calc(9 * var(--u));
+            border: 1px solid #000;
+            background: linear-gradient(180deg, #3d2a5e, #241640 55%, #1a1030);
+            color: #fff;
+            border-radius: calc(12 * var(--u));
             padding: calc(10 * var(--u));
             cursor: pointer;
-            font-weight: 650;
+            font-family: var(--font-arcade);
+            font-weight: bold;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 0.25),
+                inset 0 calc(-4 * var(--u)) calc(6 * var(--u)) rgba(0, 0, 0, 0.45),
+                0 calc(4 * var(--u)) 0 #0a0612;
+            text-shadow: 0 0 calc(6 * var(--u)) rgba(0, 229, 255, 0.45);
+            transition: transform 0.06s ease, box-shadow 0.06s ease, filter 0.15s ease;
             /* Explicit size: without this buttons inherit the UA default (raw CSS px,
                ~13.3px) which grows with browser zoom. --u keeps it physically constant. */
             font-size: calc(14 * var(--u));
         }
 
+        button:hover {
+            filter: brightness(1.25);
+        }
+
+        button:active {
+            transform: translateY(calc(3 * var(--u)));
+            box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 0.2),
+                inset 0 calc(-3 * var(--u)) calc(5 * var(--u)) rgba(0, 0, 0, 0.45),
+                0 calc(1 * var(--u)) 0 #0a0612;
+        }
+
+        button:focus-visible {
+            outline: calc(2 * var(--u)) solid var(--neon-cyan);
+            outline-offset: calc(2 * var(--u));
+        }
+
+        /* One colour per control, like a real panel. */
         #restart {
             margin: calc(16 * var(--u)) 0;
+            background: linear-gradient(180deg, #ff5d5d, #c81e3a 55%, #8f0f2c);
+            text-shadow: 0 0 calc(6 * var(--u)) rgba(255, 80, 80, 0.7);
         }
 
         #themeBtn {
             margin-bottom: calc(8 * var(--u));
+            background: linear-gradient(180deg, #ffd166, #e08a00 55%, #a85e00);
+            color: #241300;
+            text-shadow: none;
         }
 
-        button:hover {
-            background: #303849;
+        #helpBtn {
+            background: linear-gradient(180deg, #37d6e8, #0e7f9e 55%, #0a5a75);
         }
 
         /* ---- Audio toggle buttons ---- */
@@ -424,11 +641,13 @@
             transition: opacity 0.2s, background 0.2s, border-color 0.2s, color 0.2s;
         }
 
+        /* On = lit lamp (green phosphor), off = dim. */
         .audio-row button.active {
             opacity: 1;
-            background: #033b15;
-            border-color: var(--accent);
-            color: var(--accent);
+            background: linear-gradient(180deg, #1d8a3a, #0a4d1c 55%, #063312);
+            border-color: var(--phosphor);
+            color: #d9ffc8;
+            text-shadow: 0 0 calc(8 * var(--u)) rgba(125, 255, 106, 0.8);
         }
 
         .audio-row button:hover {
@@ -437,7 +656,7 @@
 
         .audio-row button.active:hover {
             opacity: 1;
-            background: #35455e;
+            background: linear-gradient(180deg, #2bb954, #0d6628 55%, #07401a);
         }
 
         .overlay {
@@ -484,19 +703,38 @@
         }
 
         .overlay h2 {
+            font-family: var(--font-arcade);
+            font-weight: bold;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
             font-size: calc(30 * var(--u));
             margin: 0 0 calc(6 * var(--u));
+            color: #fff;
+            text-shadow:
+                0 0 calc(10 * var(--u)) rgba(0, 229, 255, 0.8),
+                0 0 calc(26 * var(--u)) rgba(0, 229, 255, 0.4);
         }
 
         .overlay p {
-            color: var(--muted);
-            font-size: calc(16 * var(--u));
+            font-family: var(--font-arcade);
+            color: var(--neon-amber);
+            font-size: calc(14 * var(--u));
+            letter-spacing: 0.08em;
             margin: 0 0 calc(16 * var(--u));
         }
 
         .overlay button {
             width: auto;
             padding: calc(10 * var(--u)) calc(22 * var(--u));
+            background: linear-gradient(180deg, #7dff6a, #2f9e1f 55%, #1c6b12);
+            color: #06180a;
+            text-shadow: none;
+            animation: startBlink 1.2s steps(2, end) infinite;
+        }
+
+        @keyframes startBlink {
+            0%, 55% { filter: brightness(1.15); }
+            56%, 100% { filter: brightness(0.85); }
         }
 
         /* ---- Help overlay: full-screen, scrollable, readable ---- */
@@ -519,30 +757,38 @@
         }
 
         .help-card {
-            background: var(--panel);
-            border: 1px solid #303747;
+            background:
+                repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 3px),
+                linear-gradient(180deg, #1d1528, #100c1c);
+            border: 2px solid var(--neon-cyan);
             border-radius: 14px;
+            box-shadow: 0 0 24px rgba(0, 229, 255, 0.35), inset 0 0 24px rgba(0, 229, 255, 0.08);
             padding: clamp(16px, 3vw, 30px);
             width: min(540px, 100%);
             max-height: 100%;
             overflow: auto;
             text-align: left;
-            color: var(--muted);
+            color: #cfc2ee;
             font-size: clamp(14px, 2.5vw, 16px);
             line-height: 1.6;
         }
 
         .help-card h2 {
-            color: var(--text);
+            font-family: var(--font-arcade);
+            color: var(--neon-cyan);
+            text-shadow: 0 0 10px rgba(0, 229, 255, 0.7);
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
             font-size: clamp(20px, 4vw, 26px);
             margin: 0 0 12px;
         }
 
         .help-card h3 {
-            color: var(--text);
+            font-family: var(--font-arcade);
+            color: var(--neon-amber);
             font-size: clamp(14px, 3vw, 16px);
             text-transform: uppercase;
-            letter-spacing: .06em;
+            letter-spacing: .1em;
             margin: 16px 0 6px;
         }
 
@@ -564,12 +810,21 @@
         }
 
         kbd {
-            background: #202633;
-            border: 1px solid #3a4354;
-            border-bottom-width: 2px;
+            font-family: var(--font-arcade);
+            background: linear-gradient(180deg, #3a2f58, #241a3d);
+            border: 1px solid #000;
+            border-bottom-width: 3px;
             border-radius: calc(5 * var(--u));
             padding: calc(2 * var(--u)) calc(6 * var(--u));
             color: #fff;
+            text-shadow: 0 0 6px rgba(0, 229, 255, 0.6);
+        }
+
+        /* Calm the CRT flicker / blink for users who ask for it. */
+        @media (prefers-reduced-motion: reduce) {
+            .title-box h1, .board-wrap::before, .overlay button {
+                animation: none;
+            }
         }
 
         /* The @media (max-width / max-height) responsive blocks are generated
@@ -608,6 +863,7 @@
             </div>
 
             <aside class="side">
+                <div class="cabinet-tag">1 Player &bull; Insert Coin</div>
                 <div class="stats">
                     <div class="stat"><small>Score</small><strong id="score">0</strong></div>
                     <div class="stat"><small>Best</small><strong id="best">0</strong></div>
@@ -631,6 +887,7 @@
                 <button id="restart">New game</button>
                 <button id="themeBtn">🎨 Skin: Numbers</button>
                 <button id="helpBtn">❔ How to play</button>
+                <div class="cabinet-foot">&copy; 1986 Gravity Arcade</div>
             </aside>
         </div>
     </div>
@@ -2040,6 +2297,9 @@
         const unitTreeGeo = new THREE.ConeGeometry(0.16, 0.34, 6);     // garden tree
         const unitTrunkGeo = new THREE.CylinderGeometry(0.035, 0.045, 0.14, 5);
         const unitSpireGeo = new THREE.CylinderGeometry(0.015, 0.05, 0.5, 6);
+        const unitCylGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 20); // unit-height cylinder, radius .5
+        const unitOctaGeo = new THREE.OctahedronGeometry(1, 0);          // glass gem
+        const unitSphereGeo = new THREE.SphereGeometry(1, 20, 14);       // alchemy emblems
 
         // Classic bomb model parts (shared unit geometries, scaled per cell).
         const bombGeo = {
@@ -2076,8 +2336,11 @@
         // with garden → apartment → high-rise → skyscraper.
         const CITY_EMOJI = ['⛺', '🛖', '🏠', '🏡', '🏘️', '🏢', '🏢', '🏬', '🏨', '🏰', '🗼', '🏙️'];
         const CITY_STAGE_NAMES = ['Tent', 'Hut', 'House', 'House + garden', 'Cottage row', 'Apartment',
-            'Apartment', 'Office block', 'Hotel', 'Tower', 'Skyscraper', 'Megatower'];
+            'Mid-rise', 'Office block', 'Hotel', 'Tower', 'Skyscraper', 'Megatower'];
         const CITY_COLORS = [0x9ca3af, 0xa8a29e, 0x78716c, 0xf87171, 0x60a5fa, 0x94a3b8, 0x64748b, 0x475569, 0x38bdf8, 0xa78bfa, 0xfacc15, 0x22d3ee];
+        // Urban body palette (tiers 5..12, t = tier-4): saturated, one hue per
+        // silhouette so height alone never has to carry the distinction.
+        const URBAN_COLORS = [0xb45309, 0xbe123c, 0x2563eb, 0x0f766e, 0x475569, 0x7c3aed, 0xd97706, 0x0891b2];
 
         const ALC_ELEMENTS = ['Fire', 'Water', 'Earth', 'Air', 'Metal', 'Sand', 'Glass', 'Crystal', 'Energy', 'Life', 'Gold', 'Elixir'];
         const ALC_EMOJI = ['🔥', '💧', '🪨', '🌬️', '⚙️', '⏳', '🔮', '💎', '⚡', '🌱', '🪙', '⚗️'];
@@ -2140,7 +2403,9 @@
                 name: 'City',
                 previewLabel: v => (CITY_STAGE_NAMES[cityTier(v) - 1] ?? 'City') + ' ' +
                     (CITY_EMOJI[cityTier(v) - 1] ?? '🏙️'),
-                previewColor: v => hexCss([0xc9b48a, 0x8a6a45, 0xd9c8a8, 0x4a7c3f, ...CITY_COLORS][cityTier(v) - 1] ?? CITY_COLORS[0]),
+                previewColor: v => hexCss(cityTier(v) >= 5
+                    ? URBAN_COLORS[cityTier(v) - 5]
+                    : [0xc9b48a, 0x8a6a45, 0xd9c8a8, 0x4a7c3f][cityTier(v) - 1] ?? CITY_COLORS[0]),
                 createTile(value, cell) {
                     const tier = cityTier(value);
                     const g = new THREE.Group();
@@ -2210,43 +2475,75 @@
                                  cell * 0.08, base + cell * 0.09, 0,
                                  0, base + cell * 0.3, 0], 3));
                             geo.computeVertexNormals();
+                            // Emissive so the flames glow instead of reading as
+                            // flat painted triangles.
                             const m = new THREE.Mesh(geo,
-                                std(color, { roughness: 0.7, side: THREE.DoubleSide }));
+                                std(color, { roughness: 0.7, side: THREE.DoubleSide,
+                                    emissive: color, emissiveIntensity: 1.3 }));
                             m.position.set(fx, 0, fz);
                             m.rotation.y = rot;
                             g.add(m);
                         };
                         flame(0xffc93c, Math.PI / 4);                  // yellow
                         flame(0xf97316, -Math.PI / 4);                 // orange
+                        // Fake light (no PointLight: one per tent would recompile
+                        // shaders as falling tents spawn/despawn and pile up on a
+                        // board full of 2s): just an additive halo on the flames.
+                        const fireGlow = makeGlowSprite(0xff9a3c, cell * 0.5);
+                        fireGlow.material.opacity = 0.55;
+                        fireGlow.position.set(fx, base + cell * 0.18, fz);
+                        g.add(fireGlow);
                     } else if (tier === 2) {
                         // HUT: stubby wooden box + steep thatched roof.
                         box(cell * 0.56, cell * 0.3, cell * 0.56, std(0x8a6a45, { roughness: 0.8 }), 0, base + cell * 0.15, 0);
                         const roof = new THREE.Mesh(unitTentGeo, std(0x6d5432, { roughness: 0.9 }));
-                        // Cone base radius = scale.x * 0.5 * sqrt(2) so the
-                        // rotated square footprint covers the 0.56-wide box.
-                        roof.scale.set(cell * 0.72, cell * 0.7, cell * 0.72);
-                        roof.position.y = base + cell * 0.44;
+                        // unitTentGeo is a cone of height 0.62, so its base sits
+                        // 0.31*scaleY below position.y. Seat the base 0.015 above
+                        // the wall top (0.30) instead of sinking it into the
+                        // wall, and widen the footprint (rotated half-side =
+                        // 0.3535*scaleX) past the wall half-width 0.28 for eaves.
+                        roof.scale.set(cell * 0.84, cell * 0.62, cell * 0.84);
+                        roof.position.y = base + cell * 0.507; // 0.30 + 0.015 + 0.31*0.62
                         roof.rotation.y = Math.PI / 4;
                         g.add(roof);
                         box(cell * 0.12, cell * 0.18, 0.5, std(0x4a3520), 0, base + cell * 0.09, cell * 0.29);
+                        // Lit window beside the door.
+                        const win = new THREE.Mesh(unitPlaneGeo, themeCache(this, 'warmWin', () =>
+                            new THREE.MeshBasicMaterial({ color: 0xfde68a })));
+                        win.scale.set(cell * 0.11, cell * 0.11, 1);
+                        win.position.set(cell * 0.15, base + cell * 0.18, cell * 0.285);
+                        g.add(win);
                     } else if (tier === 3) {
                         // HOUSE: box + pitched roof + door.
                         const bodyH = cell * 0.38;
                         box(cell * 0.62, bodyH, cell * 0.62, std(0xd9c8a8), 0, base + bodyH / 2, 0);
                         const roof = new THREE.Mesh(unitTentGeo, std(0x7f1d1d));
-                        roof.scale.set(cell * 0.82, cell * 0.5, cell * 0.82);
-                        roof.position.y = base + bodyH + cell * 0.05;
+                        // Same seating as the hut: cone base 0.015 above the
+                        // wall top, footprint past the 0.31 wall half-width.
+                        roof.scale.set(cell * 0.94, cell * 0.46, cell * 0.94);
+                        roof.position.y = base + bodyH + cell * 0.158; // 0.015 + 0.31*0.46
                         roof.rotation.y = Math.PI / 4;
                         g.add(roof);
                         box(cell * 0.14, cell * 0.22, 0.5, std(0x4a3520), 0, base + cell * 0.11, cell * 0.32);
+                        // Chimney + lit window: the house is no longer a bare box.
+                        box(cell * 0.09, cell * 0.26, cell * 0.09, std(0x9a4a3a, { roughness: 0.8 }),
+                            cell * 0.19, base + bodyH + cell * 0.05, -cell * 0.12);
+                        const win = new THREE.Mesh(unitPlaneGeo, themeCache(this, 'warmWin', () =>
+                            new THREE.MeshBasicMaterial({ color: 0xfde68a })));
+                        win.scale.set(cell * 0.11, cell * 0.11, 1);
+                        win.position.set(-cell * 0.15, base + cell * 0.22, cell * 0.315);
+                        g.add(win);
                     } else if (tier === 4) {
                         // HOUSE WITH GARDEN: house + lawn + trees.
                         const bodyH = cell * 0.34;
                         box(cell * 0.9, cell * 0.05, cell * 0.9, std(0x4a7c3f, { roughness: 0.85 }), 0, base + cell * 0.025, 0);
                         box(cell * 0.55, bodyH, cell * 0.55, std(0xe4d6b8), -cell * 0.1, base + cell * 0.05 + bodyH / 2, 0);
                         const roof = new THREE.Mesh(unitTentGeo, std(0x7f1d1d));
-                        roof.scale.set(cell * 0.74, cell * 0.45, cell * 0.74);
-                        roof.position.set(-cell * 0.1, base + cell * 0.05 + bodyH + cell * 0.05, 0);
+                        // Same seating as the hut/house: cone base 0.015 above
+                        // the wall top (0.05 lawn + bodyH), footprint past the
+                        // 0.275 wall half-width.
+                        roof.scale.set(cell * 0.84, cell * 0.45, cell * 0.84);
+                        roof.position.set(-cell * 0.1, base + cell * 0.05 + bodyH + cell * 0.155, 0); // 0.015 + 0.31*0.45
                         roof.rotation.y = Math.PI / 4;
                         g.add(roof);
                         // Door on the front face of the house body.
@@ -2263,50 +2560,104 @@
                             g.add(crown);
                         }
                     } else {
-                        // URBAN TIERS 5..12: rising tower with evolving detail.
-                        const t = tier - 4;                    // 1..8 urban steps
-                        const bodyH = Math.min(0.9, 0.3 + t * 0.075) * cell;
-                        const bodyW = Math.min(0.8, 0.5 + t * 0.035) * cell;
-                        // Sidewalk / foundation plate so towers don't float.
-                        box(bodyW * 1.25, cell * 0.04, bodyW * 1.25, std(0x39404f, { roughness: 0.9 }),
-                            0, base + cell * 0.02, 0);
-                        const wallMat = std(col);
-                        box(bodyW, bodyH, bodyW, wallMat, 0, base + cell * 0.04 + bodyH / 2, 0);
-                        const winMat = themeCache(this, 'win', () =>
-                            new THREE.MeshBasicMaterial({ color: 0xfde68a }));
-                        const cols = t <= 2 ? 2 : 3;
-                        const rows = Math.min(7, 1 + Math.floor(t * 0.9));
-                        const wz = bodyW / 2 + cell * 0.005;    // just proud of the wall face
+                        // URBAN TIERS 5..12 (t = 1..8): one silhouette per tier,
+                        // not a rescaled box. Height, width, roof treatment and
+                        // hue all step together, so tiers read at a glance.
+                        const t = tier - 4;
+                        // [bodyW, bodyH] in cells — wide/low early, tall/narrow late.
+                        const SILHOUETTES = [
+                            [0.78, 0.30], [0.62, 0.42], [0.66, 0.52], [0.58, 0.60],
+                            [0.56, 0.66], [0.62, 0.72], [0.54, 0.80], [0.60, 0.88]
+                        ];
+                        const [bwF, bhF] = SILHOUETTES[t - 1];
+                        const bodyW = bwF * cell, bodyH = bhF * cell;
                         const winY = base + cell * 0.04;
-                        for (let r = 0; r < rows; r++) {
-                            for (let c = 0; c < cols; c++) {
-                                const win = new THREE.Mesh(unitPlaneGeo, winMat);
-                                win.scale.set(cell * 0.12, cell * 0.09, 1);
-                                win.position.set(
-                                    (c - (cols - 1) / 2) * bodyW * 0.42,
-                                    winY + bodyH * (0.18 + (0.68 / rows) * r),
-                                    wz);
-                                g.add(win);
-                            }
-                        }
-                        // Flat roof slab + parapet for mid/high tiers.
-                        box(bodyW * 1.08, cell * 0.04, bodyW * 1.08, std(0x2b303b), 0, winY + bodyH + cell * 0.02, 0);
-                        if (t >= 4) {
-                            // Antenna / spire on tall towers.
+                        // Sidewalk / foundation plate so towers don't float.
+                        box(bodyW * 1.28, cell * 0.04, bodyW * 1.28, std(0x39404f, { roughness: 0.9 }),
+                            0, base + cell * 0.02, 0);
+                        const wallMat = std(URBAN_COLORS[t - 1], { roughness: t === 3 ? 0.35 : 0.6, metalness: t === 3 ? 0.4 : 0.15 });
+                        box(bodyW, bodyH, bodyW, wallMat, 0, winY + bodyH / 2, 0);
+                        // Deterministic window pattern: ~60% lit (warm or cool),
+                        // rest dark glass. Seeded by (t, face, row, col) so the
+                        // same tier always looks identical — no flicker on redraw.
+                        const winMats = [
+                            themeCache(this, 'winWarm', () => new THREE.MeshBasicMaterial({ color: 0xfde68a })),
+                            themeCache(this, 'winCool', () => new THREE.MeshBasicMaterial({ color: 0x93c5fd })),
+                            themeCache(this, 'winDark', () => new THREE.MeshBasicMaterial({ color: 0x141b26 }))
+                        ];
+                        const addWindow = (face, r, c, cols, rows) => {
+                            const h = ((t * 31 + face * 17 + r * 7 + c * 13) % 10);
+                            const win = new THREE.Mesh(unitPlaneGeo, winMats[h < 4 ? 0 : h < 6 ? 1 : 2]);
+                            win.scale.set(cell * 0.11, cell * 0.09, 1);
+                            const along = (c - (cols - 1) / 2) * bodyW * 0.42;
+                            const y = winY + bodyH * (0.16 + (0.7 / Math.max(1, rows - 1)) * r);
+                            if (face === 0) { win.position.set(along, y, bodyW / 2 + cell * 0.005); }
+                            else { win.rotation.y = Math.PI / 2; win.position.set(bodyW / 2 + cell * 0.005, y, along); }
+                            g.add(win);
+                        };
+                        const cols = t <= 2 ? 2 : 3;
+                        const rows = Math.min(8, 1 + t);
+                        for (let face = 0; face < 2; face++)
+                            for (let r = 0; r < rows; r++)
+                                for (let c = 0; c < cols; c++) addWindow(face, r, c, cols, rows);
+                        // Roof treatment is the tier's signature.
+                        const roofY = winY + bodyH;
+                        if (t === 1) {
+                            // Cottage row: shallow pitched roof + shop awning.
+                            // Cone base seated 0.015 above the body top, with
+                            // footprint past the body half-width (as hut/house).
+                            const roof = new THREE.Mesh(unitTentGeo, std(0x7f1d1d));
+                            roof.scale.set(bodyW * 1.15, cell * 0.22, bodyW * 1.15);
+                            roof.position.y = roofY + cell * 0.083; // 0.015 + 0.31*0.22
+                            roof.rotation.y = Math.PI / 4;
+                            g.add(roof);
+                            box(bodyW * 0.9, cell * 0.03, cell * 0.12, std(0x0ea5e9, { roughness: 0.4 }),
+                                0, winY + cell * 0.06, bodyW / 2 + cell * 0.05);
+                        } else if (t === 2) {
+                            // Apartment: stepped upper storey set back from the roof.
+                            box(bodyW * 0.72, cell * 0.14, bodyW * 0.72, wallMat, 0, roofY + cell * 0.07, 0);
+                            box(bodyW * 0.82, cell * 0.04, bodyW * 0.82, std(0x2b303b), 0, roofY + cell * 0.02, 0);
+                        } else if (t === 3) {
+                            // Office block: glassy body (above) + parapet + set-back crown.
+                            box(bodyW * 1.06, cell * 0.05, bodyW * 1.06, std(0x1e293b, { metalness: 0.5, roughness: 0.35 }), 0, roofY + cell * 0.025, 0);
+                            box(bodyW * 0.5, cell * 0.12, bodyW * 0.5, wallMat, 0, roofY + cell * 0.11, 0);
+                        } else if (t === 4) {
+                            // Hotel: roof slab + glowing vertical sign on the +x face.
+                            box(bodyW * 1.08, cell * 0.04, bodyW * 1.08, std(0x2b303b), 0, roofY + cell * 0.02, 0);
+                            const sign = box(cell * 0.05, cell * 0.34, cell * 0.14,
+                                std(0xfacc15, { emissive: 0xfacc15, emissiveIntensity: 0.9, roughness: 0.3 }),
+                                bodyW / 2 + cell * 0.03, roofY - cell * 0.12, 0);
+                            sign.castShadow = false;
+                        } else if (t === 5) {
+                            // Tower: spire + red beacon (the old mid-tier look, now unique).
+                            box(bodyW * 1.08, cell * 0.04, bodyW * 1.08, std(0x2b303b), 0, roofY + cell * 0.02, 0);
                             const spire = new THREE.Mesh(unitSpireGeo, std(0x9aa2b1, { metalness: 0.7, roughness: 0.3 }));
-                            spire.scale.setScalar(cell);
-                            spire.position.set(0, winY + bodyH + cell * 0.27, 0);
-                            g.add(spire);
+                            spire.scale.setScalar(cell); spire.position.set(0, roofY + cell * 0.27, 0); g.add(spire);
                             const beacon = makeGlowSprite(0xff3b30, cell * 0.18);
-                            beacon.position.set(0, winY + bodyH + cell * 0.52, 0);
-                            g.add(beacon);
-                        }
-                        if (t === 8) {
-                            // Megatower: side fins.
-                            for (const fx of [-1, 1]) {
-                                box(bodyW * 0.18, bodyH * 0.85, bodyW * 0.5, std(0x39404f),
-                                    fx * (bodyW / 2 + bodyW * 0.09), winY + bodyH * 0.42, 0);
-                            }
+                            beacon.position.set(0, roofY + cell * 0.52, 0); g.add(beacon);
+                        } else if (t === 6) {
+                            // Mid-rise with wings: twin side blocks, lower than the core.
+                            for (const fx of [-1, 1])
+                                box(bodyW * 0.22, bodyH * 0.55, bodyW * 0.55, wallMat,
+                                    fx * (bodyW / 2 + bodyW * 0.11), winY + bodyH * 0.275, 0);
+                            box(bodyW * 1.08, cell * 0.04, bodyW * 1.08, std(0x2b303b), 0, roofY + cell * 0.02, 0);
+                        } else if (t === 7) {
+                            // Skyscraper: stepped crown, wider at the base, beacon.
+                            box(bodyW * 0.7, cell * 0.14, bodyW * 0.7, wallMat, 0, roofY + cell * 0.07, 0);
+                            box(bodyW * 0.44, cell * 0.14, bodyW * 0.44, wallMat, 0, roofY + cell * 0.21, 0);
+                            const beacon = makeGlowSprite(0xff3b30, cell * 0.16);
+                            beacon.position.set(0, roofY + cell * 0.3, 0); g.add(beacon);
+                        } else {
+                            // Megatower: fins + crown ring + spire + beacon.
+                            for (const fx of [-1, 1])
+                                box(bodyW * 0.16, bodyH * 0.85, bodyW * 0.5, std(0x39404f),
+                                    fx * (bodyW / 2 + bodyW * 0.08), winY + bodyH * 0.42, 0);
+                            box(bodyW * 0.8, cell * 0.1, bodyW * 0.8, std(0xfacc15, { emissive: 0xfacc15, emissiveIntensity: 0.35, metalness: 0.6, roughness: 0.3 }),
+                                0, roofY + cell * 0.05, 0);
+                            const spire = new THREE.Mesh(unitSpireGeo, std(0x9aa2b1, { metalness: 0.7, roughness: 0.3 }));
+                            spire.scale.setScalar(cell); spire.position.set(0, roofY + cell * 0.3, 0); g.add(spire);
+                            const beacon = makeGlowSprite(0xff3b30, cell * 0.18);
+                            beacon.position.set(0, roofY + cell * 0.55, 0); g.add(beacon);
                         }
                     }
                     // Stand the model UP from the board: local +y (height)
@@ -2329,36 +2680,138 @@
                     const tier = alchemyTier(value);
                     const color = ALC_COLORS[tier % ALC_COLORS.length];
                     const g = new THREE.Group();
-                    const orbMat = themeCache(this, 'orb' + tier, () =>
-                        new THREE.MeshStandardMaterial({
-                            color: color,
-                            emissive: color,
-                            emissiveIntensity: 0.4,
-                            roughness: 0.25,
-                            metalness: 0.3,
-                            flatShading: true
-                        }));
-                    const orb = new THREE.Mesh(unitOrbGeo, orbMat);
-                    orb.scale.setScalar(cell * 0.42);
-                    g.add(orb);
-                    if (tier >= 5) {
-                        const ringMat = themeCache(this, 'ring', () =>
-                            new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.3, metalness: 0.8 }));
-                        const ring = new THREE.Mesh(unitRingGeo, ringMat);
-                        ring.scale.setScalar(cell * 0.58);
-                        ring.rotation.x = 1.15;
-                        g.add(ring);
+                    // Shared language: a dim halo ring + soft glow behind every
+                    // emblem, so the 12 shapes read as one family. The emblem
+                    // itself — never the emoji — carries the differentiation.
+                    const halo = new THREE.Mesh(unitRingGeo, themeCache(this, 'halo' + tier, () =>
+                        new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35, roughness: 0.35, metalness: 0.4 })));
+                    halo.scale.set(cell * 0.44, cell * 0.44, cell * 0.04);
+                    halo.position.z = -cell * 0.05;
+                    g.add(halo);
+                    const glow = makeGlowSprite(color, cell * 0.75);
+                    glow.material.opacity = 0.35;
+                    glow.position.z = -cell * 0.08;
+                    g.add(glow);
+                    const std = (c, extra = {}) => themeCache(this, 'alc' + c + JSON.stringify(extra), () =>
+                        new THREE.MeshStandardMaterial({ color: c, ...extra }));
+                    const emit = (c, i = 0.55) => std(c, { emissive: c, emissiveIntensity: i, roughness: 0.25, metalness: 0.3 });
+                    const add = (geo, mat, sx, sy, sz, x = 0, y = 0, z = 0) => {
+                        const m = new THREE.Mesh(geo, mat);
+                        m.scale.set(sx, sy, sz); m.position.set(x, y, z); g.add(m); return m;
+                    };
+                    const s = cell; // shorthand
+                    switch (tier) {
+                        case 0: { // Fire — layered flame cones over a hot core
+                            add(unitTentGeo, emit(0xff4500, 0.7), s * 0.42, s * 0.52, s * 0.42, 0, s * 0.05, 0);
+                            add(unitTentGeo, emit(0xffc93c, 0.9), s * 0.26, s * 0.34, s * 0.26, 0, -s * 0.04, s * 0.02);
+                            add(unitSphereGeo, emit(0xffe08a, 1.1), s * 0.1, s * 0.12, s * 0.1, 0, -s * 0.18, s * 0.03);
+                            break;
+                        }
+                        case 1: { // Water — droplet with a ripple ring
+                            const drop = add(unitSphereGeo, std(0x38bdf8, { emissive: 0x0369a1, emissiveIntensity: 0.5, roughness: 0.08, metalness: 0.1 }), s * 0.32, s * 0.42, s * 0.32, 0, s * 0.04, 0);
+                            drop.scale.y = s * 0.46;
+                            add(unitTentGeo, std(0x7dd3fc, { roughness: 0.15 }), s * 0.12, s * 0.18, s * 0.12, 0, s * 0.42, 0);
+                            const ripple = add(unitRingGeo, std(0x7dd3fc, { emissive: 0x38bdf8, emissiveIntensity: 0.5 }), s * 0.36, s * 0.36, s * 0.03, 0, -s * 0.3, 0);
+                            ripple.rotation.x = Math.PI / 2;
+                            break;
+                        }
+                        case 2: { // Earth — faceted rock + pebbles
+                            const rock = add(unitOrbGeo, std(0x92400e, { flatShading: true, roughness: 0.9 }), s * 0.34, s * 0.28, s * 0.3, 0, s * 0.08, 0);
+                            rock.rotation.set(0.4, 0.7, 0.2);
+                            add(unitOrbGeo, std(0xa16207, { flatShading: true, roughness: 0.9 }), s * 0.12, s * 0.1, s * 0.11, -s * 0.24, -s * 0.2, s * 0.04);
+                            add(unitOrbGeo, std(0x78716c, { flatShading: true, roughness: 0.9 }), s * 0.14, s * 0.12, s * 0.12, s * 0.24, -s * 0.18, s * 0.04);
+                            break;
+                        }
+                        case 3: { // Air — staggered wind swirls
+                            for (let i = 0; i < 3; i++) {
+                                const r = add(unitRingGeo, std(0xbae6fd, { emissive: 0x7dd3fc, emissiveIntensity: 0.45, roughness: 0.3 }), s * (0.3 - i * 0.06), s * (0.3 - i * 0.06), s * 0.04, -s * 0.12 + i * s * 0.14, s * 0.12 - i * s * 0.1, 0);
+                                r.rotation.x = 0.5; r.rotation.y = i * 0.4;
+                            }
+                            add(unitSphereGeo, std(0xf0f9ff, { roughness: 0.6 }), s * 0.1, s * 0.08, s * 0.1, s * 0.22, s * 0.18, 0);
+                            break;
+                        }
+                        case 4: { // Metal — gear with teeth and hub
+                            const gear = add(unitCylGeo, std(0x9ca3af, { metalness: 0.85, roughness: 0.35 }), s * 0.56, s * 0.08, s * 0.56, 0, 0, s * 0.02);
+                            gear.rotation.x = Math.PI / 2;
+                            for (let i = 0; i < 6; i++) {
+                                const a = i * Math.PI / 3;
+                                const tooth = add(unitBoxGeo, std(0x9ca3af, { metalness: 0.85, roughness: 0.35 }), s * 0.12, s * 0.1, s * 0.08, Math.cos(a) * s * 0.32, Math.sin(a) * s * 0.32, s * 0.02);
+                                tooth.rotation.z = a;
+                            }
+                            const hub = add(unitCylGeo, std(0x6b7280, { metalness: 0.9, roughness: 0.25 }), s * 0.2, s * 0.12, s * 0.2, 0, 0, s * 0.05);
+                            hub.rotation.x = Math.PI / 2;
+                            break;
+                        }
+                        case 5: { // Sand — hourglass, yellow sand pooling in the lower bulb
+                            add(unitCylGeo, std(0xd6c9a8, { roughness: 0.5 }), s * 0.36, s * 0.04, s * 0.36, 0, s * 0.34, 0);
+                            add(unitCylGeo, std(0xd6c9a8, { roughness: 0.5 }), s * 0.36, s * 0.04, s * 0.36, 0, -s * 0.34, 0);
+                            const top = add(unitTentGeo, std(0xfde68a, { emissive: 0xf59e0b, emissiveIntensity: 0.3, roughness: 0.3 }), s * 0.34, s * 0.3, s * 0.34, 0, s * 0.18, 0);
+                            top.rotation.x = Math.PI; // cone -> bulb opening downward
+                            add(unitTentGeo, std(0xfde68a, { emissive: 0xf59e0b, emissiveIntensity: 0.3, roughness: 0.3 }), s * 0.34, s * 0.3, s * 0.34, 0, -s * 0.18, 0);
+                            add(unitSphereGeo, emit(0xfbbf24, 0.6), s * 0.09, s * 0.11, s * 0.09, 0, -s * 0.22, s * 0.02);
+                            break;
+                        }
+                        case 6: { // Glass — transparent octahedron over a glowing core
+                            add(unitOctaGeo, std(0xa5f3fc, { transparent: true, opacity: 0.65, roughness: 0.05, metalness: 0.1, emissive: 0x155e75, emissiveIntensity: 0.4 }), s * 0.34, s * 0.44, s * 0.34, 0, 0, 0);
+                            add(unitSphereGeo, emit(0x22d3ee, 0.9), s * 0.13, s * 0.13, s * 0.13, 0, 0, s * 0.05);
+                            break;
+                        }
+                        case 7: { // Crystal — cluster of purple shards
+                            add(unitTentGeo, emit(0xc084fc, 0.5), s * 0.3, s * 0.48, s * 0.3, 0, s * 0.06, 0);
+                            const side1 = add(unitTentGeo, emit(0xe879f9, 0.45), s * 0.2, s * 0.32, s * 0.2, -s * 0.22, -s * 0.08, s * 0.02);
+                            side1.rotation.z = 0.25;
+                            const side2 = add(unitTentGeo, emit(0xa855f7, 0.45), s * 0.18, s * 0.26, s * 0.18, s * 0.22, -s * 0.1, s * 0.02);
+                            side2.rotation.z = -0.25;
+                            add(unitOrbGeo, std(0x475569, { flatShading: true, roughness: 0.9 }), s * 0.3, s * 0.1, s * 0.28, 0, -s * 0.3, 0);
+                            break;
+                        }
+                        case 8: { // Energy — zig-zag bolt
+                            const boltMat = emit(0xfacc15, 1.1);
+                            const seg = (x, y, rot) => { const b = add(unitBoxGeo, boltMat, s * 0.13, s * 0.34, s * 0.08, x, y, s * 0.02); b.rotation.z = rot; };
+                            seg(s * 0.12, s * 0.16, -0.45); seg(-s * 0.12, -s * 0.04, -0.45); seg(s * 0.1, -s * 0.26, -0.45);
+                            add(unitSphereGeo, emit(0xfff7cc, 1.3), s * 0.07, s * 0.07, s * 0.07, 0, s * 0.06, s * 0.04);
+                            break;
+                        }
+                        case 9: { // Life — sprout in a pot
+                            add(unitCylGeo, std(0xb45309, { roughness: 0.8 }), s * 0.36, s * 0.22, s * 0.36, 0, -s * 0.28, 0);
+                            add(unitCylGeo, std(0x4ade80, { roughness: 0.5 }), s * 0.06, s * 0.34, s * 0.06, 0, -s * 0.06, 0);
+                            const leaf1 = add(unitSphereGeo, std(0x22c55e, { emissive: 0x14532d, emissiveIntensity: 0.4, roughness: 0.5 }), s * 0.18, s * 0.1, s * 0.06, -s * 0.12, s * 0.16, 0);
+                            leaf1.rotation.z = 0.5;
+                            const leaf2 = add(unitSphereGeo, std(0x4ade80, { emissive: 0x14532d, emissiveIntensity: 0.4, roughness: 0.5 }), s * 0.18, s * 0.1, s * 0.06, s * 0.12, s * 0.16, 0);
+                            leaf2.rotation.z = -0.5;
+                            add(unitSphereGeo, std(0x86efac, { roughness: 0.5 }), s * 0.09, s * 0.09, s * 0.09, 0, s * 0.28, 0);
+                            break;
+                        }
+                        case 10: { // Gold — stacked coins, top coin ringed
+                            const coinMat = std(0xfde047, { metalness: 0.9, roughness: 0.2, emissive: 0xca8a04, emissiveIntensity: 0.25 });
+                            for (let i = 0; i < 3; i++) {
+                                const c = add(unitCylGeo, coinMat, s * 0.4, s * 0.09, s * 0.4, 0, -s * 0.22 + i * s * 0.1, 0);
+                                c.rotation.x = Math.PI / 2;
+                            }
+                            add(unitRingGeo, coinMat, s * 0.3, s * 0.3, s * 0.04, 0, s * 0.08, s * 0.06);
+                            break;
+                        }
+                        default: { // Elixir — flask with glowing liquid + bubbles
+                            add(unitSphereGeo, std(0xc084fc, { transparent: true, opacity: 0.55, roughness: 0.1, emissive: 0x7e22ce, emissiveIntensity: 0.35 }), s * 0.3, s * 0.32, s * 0.3, 0, -s * 0.08, 0);
+                            add(unitSphereGeo, emit(0xe879f9, 0.9), s * 0.2, s * 0.16, s * 0.2, 0, -s * 0.14, s * 0.04);
+                            add(unitCylGeo, std(0xc084fc, { transparent: true, opacity: 0.55, roughness: 0.1 }), s * 0.14, s * 0.22, s * 0.14, 0, s * 0.28, 0);
+                            add(unitCylGeo, std(0xd6c9a8, { roughness: 0.7 }), s * 0.15, s * 0.1, s * 0.15, 0, s * 0.42, 0);
+                            add(unitSphereGeo, emit(0xf5d0fe, 1.1), s * 0.05, s * 0.05, s * 0.05, -s * 0.08, -s * 0.05, s * 0.18);
+                            add(unitSphereGeo, emit(0xf5d0fe, 1.1), s * 0.04, s * 0.04, s * 0.04, s * 0.09, s * 0.02, s * 0.18);
+                            break;
+                        }
                     }
+                    // Small emoji badge above the emblem — a name tag, not a cover.
                     const tex = themeCache(this, 'sym' + tier + '@' + currentDpr(), () =>
                         makeTextTexture([ALC_EMOJI[tier]], {
-                            width: cell, height: cell,
+                            width: cell * 0.5, height: cell * 0.5,
                             fontPx: Math.round(cell * 0.42),
                             color: '#ffffff'
                         }));
                     const label = new THREE.Mesh(unitPlaneGeo,
                         new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
-                    label.scale.setScalar(cell);
-                    label.position.z = cell * 0.5;
+                    label.scale.set(cell * 0.34, cell * 0.34, 1);
+                    label.position.set(0, cell * 0.36, cell * 0.12);
                     g.add(label);
                     return g;
                 }
