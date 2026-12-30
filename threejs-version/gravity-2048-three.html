@@ -2138,7 +2138,8 @@
 
             city: {
                 name: 'City',
-                previewLabel: v => CITY_EMOJI[cityTier(v) - 1] ?? '🏙️',
+                previewLabel: v => (CITY_STAGE_NAMES[cityTier(v) - 1] ?? 'City') + ' ' +
+                    (CITY_EMOJI[cityTier(v) - 1] ?? '🏙️'),
                 previewColor: v => hexCss([0xc9b48a, 0x8a6a45, 0xd9c8a8, 0x4a7c3f, ...CITY_COLORS][cityTier(v) - 1] ?? CITY_COLORS[0]),
                 createTile(value, cell) {
                     const tier = cityTier(value);
@@ -2156,64 +2157,74 @@
                     };
 
                     if (tier === 1) {
-                        // TENT: pyramid with the front face split into three
-                        // panels — filled / doorway (empty) / filled — so the
-                        // entrance is a true see-through gap. The back and
-                        // side faces come from a partial cone shell.
-                        box(cell * 0.8, cell * 0.05, cell * 0.8, std(0x1a2016, { roughness: 0.9 }), 0, base + cell * 0.025, 0);
-                        const R = cell * 0.5, H = cell * 0.62;   // cone half-size / height
-                        const yb = base + cell * 0.04;           // cone bottom height
-                        // Shell covers the 3 faces that are not the front one.
-                        const shell = new THREE.Mesh(
-                            new THREE.ConeGeometry(R, H, 4, 1, true, Math.PI / 4, Math.PI * 1.5),
-                            themeCache(this, 'tentfabric', () =>
-                                new THREE.MeshStandardMaterial({
-                                    color: 0xc9b48a, roughness: 0.8,
-                                    side: THREE.DoubleSide
-                                })));
-                        shell.position.y = yb + H / 2;
-                        g.add(shell);
-                        // Front face panels in the plane through the apex and
-                        // the two front base corners (slope ≈ 39° from vertical).
-                        const panelMat = themeCache(this, 'tentfabric', () =>
+                        // TENT on a grass field, plus a small campfire:
+                        // pyramid in the top-left corner, flat dark-brown
+                        // fire ring with two crossing flame triangles.
+                        box(cell * 0.9, cell * 0.05, cell * 0.9,
+                            std(0x4a7c3f, { roughness: 0.85 }), 0, base + cell * 0.025, 0);
+                        // The field is the local xz-plane (y is up on the board),
+                        // so "top-left" = -x, -z and "bottom-right" = +x, +z.
+                        const tx = -cell * 0.15, tz = -cell * 0.15;     // tent centre
+                        const R = cell * 0.3, H = cell * 0.48;          // pyramid half-base / height
+                        const yb = base + cell * 0.04;                  // field top
+                        // Dark-brown ground patch under the tent.
+                        box(cell * 0.68, cell * 0.02, cell * 0.68,
+                            std(0x4a3520, { roughness: 0.9 }), tx, base + cell * 0.06, tz);
+                        // One triangle per face; DoubleSide keeps them visible
+                        // from every camera angle.
+                        const fabricMat = themeCache(this, 'tentfabric', () =>
                             new THREE.MeshStandardMaterial({
                                 color: 0xc9b48a, roughness: 0.8, side: THREE.DoubleSide
                             }));
-                        const panel = (pts) => {
+                        const tri = (a, b) => {
                             const geo = new THREE.BufferGeometry();
-                            const arr = [];
-                            for (const p of pts) arr.push(p[0], p[1], p[2]);
-                            geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+                            geo.setAttribute('position', new THREE.Float32BufferAttribute(
+                                [a[0] + tx, a[1], a[2] + tz,
+                                 b[0] + tx, b[1], b[2] + tz,
+                                 tx, yb + H, tz], 3));
                             geo.computeVertexNormals();
-                            const m = new THREE.Mesh(geo, panelMat);
-                            g.add(m);
-                            return m;
+                            g.add(new THREE.Mesh(geo, fabricMat));
                         };
-                        const apex = [0, yb + H, 0];
-                        const fl = [-R, yb, R], fr = [R, yb, R]; // front base corners
-                        // Doorway: half-width / height as fractions of the face.
-                        const dw = 0.32, dh = 0.62;
-                        const lerpF = (t) => [fl[0] + (fr[0] - fl[0]) * t, fl[1], fl[2]];
-                        const up = (p, t) => [
-                            p[0] + (apex[0] - p[0]) * t,
-                            p[1] + (apex[1] - p[1]) * t,
-                            p[2] + (apex[2] - p[2]) * t
-                        ];
-                        const bl = lerpF(0.5 - dw / 2), br = lerpF(0.5 + dw / 2); // door base sits ON the ground line
-                        const tl = up(lerpF(0.5 - dw / 2), dh), tr = up(lerpF(0.5 + dw / 2), dh);
-                        // Left filled strip: front corner → door bottom-left → door top-left → apex.
-                        panel([fl, bl, tl, fl, tl, apex]);
-                        // Right filled strip: mirror.
-                        panel([fr, br, tr, fr, tr, apex]);
-                        // Top filled strip above the doorway.
-                        panel([bl, br, tr, bl, tr, tl]);
-                        // (The quad bl-br-tr-tl is intentionally left EMPTY:
-                        //  that is the doorway.)
+                        const nb = [-R, yb, -R], sb = [R, yb, -R];     // back corners
+                        const lf = [-R, yb, R], rf = [R, yb, R];       // front corners
+                        tri(nb, sb);                                    // back face
+                        tri(lf, nb);                                    // left face
+                        tri(sb, rf);                                    // right face
+                        // Front: two triangles leaving a doorway gap between
+                        // the inner base points and the apex.
+                        const dw = cell * 0.1;                         // door half-width
+                        tri(lf, [-dw, yb, R]);
+                        tri(rf, [dw, yb, R]);
+                        // Campfire: flat dark-brown disc + two crossing flames.
+                        const fx = cell * 0.25, fz = cell * 0.25;      // fire centre
+                        const disc = new THREE.Mesh(unitTentGeo,
+                            std(0x4a3520, { roughness: 0.95 }));
+                        disc.scale.set(cell * 0.32, cell * 0.05, cell * 0.32);
+                        disc.rotation.x = Math.PI;                     // cone -> flat disc
+                        disc.position.set(fx, base + cell * 0.075, fz);
+                        g.add(disc);
+                        const flame = (color, rot) => {
+                            const geo = new THREE.BufferGeometry();
+                            geo.setAttribute('position', new THREE.Float32BufferAttribute(
+                                [-cell * 0.08, base + cell * 0.09, 0,
+                                 cell * 0.08, base + cell * 0.09, 0,
+                                 0, base + cell * 0.3, 0], 3));
+                            geo.computeVertexNormals();
+                            const m = new THREE.Mesh(geo,
+                                std(color, { roughness: 0.7, side: THREE.DoubleSide }));
+                            m.position.set(fx, 0, fz);
+                            m.rotation.y = rot;
+                            g.add(m);
+                        };
+                        flame(0xffc93c, Math.PI / 4);                  // yellow
+                        flame(0xf97316, -Math.PI / 4);                 // orange
                     } else if (tier === 2) {
                         // HUT: stubby wooden box + steep thatched roof.
                         box(cell * 0.56, cell * 0.3, cell * 0.56, std(0x8a6a45, { roughness: 0.8 }), 0, base + cell * 0.15, 0);
                         const roof = new THREE.Mesh(unitTentGeo, std(0x6d5432, { roughness: 0.9 }));
-                        roof.scale.set(cell * 0.85, cell * 0.7, cell * 0.85);
+                        // Cone base radius = scale.x * 0.5 * sqrt(2) so the
+                        // rotated square footprint covers the 0.56-wide box.
+                        roof.scale.set(cell * 0.72, cell * 0.7, cell * 0.72);
                         roof.position.y = base + cell * 0.44;
                         roof.rotation.y = Math.PI / 4;
                         g.add(roof);
@@ -2223,8 +2234,8 @@
                         const bodyH = cell * 0.38;
                         box(cell * 0.62, bodyH, cell * 0.62, std(0xd9c8a8), 0, base + bodyH / 2, 0);
                         const roof = new THREE.Mesh(unitTentGeo, std(0x7f1d1d));
-                        roof.scale.set(cell * 0.8, cell * 0.5, cell * 0.8);
-                        roof.position.y = base + bodyH + cell * 0.12;
+                        roof.scale.set(cell * 0.82, cell * 0.5, cell * 0.82);
+                        roof.position.y = base + bodyH + cell * 0.05;
                         roof.rotation.y = Math.PI / 4;
                         g.add(roof);
                         box(cell * 0.14, cell * 0.22, 0.5, std(0x4a3520), 0, base + cell * 0.11, cell * 0.32);
@@ -2234,10 +2245,13 @@
                         box(cell * 0.9, cell * 0.05, cell * 0.9, std(0x4a7c3f, { roughness: 0.85 }), 0, base + cell * 0.025, 0);
                         box(cell * 0.55, bodyH, cell * 0.55, std(0xe4d6b8), -cell * 0.1, base + cell * 0.05 + bodyH / 2, 0);
                         const roof = new THREE.Mesh(unitTentGeo, std(0x7f1d1d));
-                        roof.scale.set(cell * 0.72, cell * 0.45, cell * 0.72);
-                        roof.position.set(-cell * 0.1, base + cell * 0.05 + bodyH + cell * 0.1, 0);
+                        roof.scale.set(cell * 0.74, cell * 0.45, cell * 0.74);
+                        roof.position.set(-cell * 0.1, base + cell * 0.05 + bodyH + cell * 0.05, 0);
                         roof.rotation.y = Math.PI / 4;
                         g.add(roof);
+                        // Door on the front face of the house body.
+                        box(cell * 0.13, cell * 0.2, 0.5, std(0x4a3520),
+                            -cell * 0.1, base + cell * 0.1, cell * 0.28);
                         for (const tx of [cell * 0.3, cell * 0.38]) {
                             const trunk = new THREE.Mesh(unitTrunkGeo, std(0x5a4327));
                             trunk.scale.setScalar(cell);
@@ -2253,47 +2267,53 @@
                         const t = tier - 4;                    // 1..8 urban steps
                         const bodyH = Math.min(0.9, 0.3 + t * 0.075) * cell;
                         const bodyW = Math.min(0.8, 0.5 + t * 0.035) * cell;
+                        // Sidewalk / foundation plate so towers don't float.
+                        box(bodyW * 1.25, cell * 0.04, bodyW * 1.25, std(0x39404f, { roughness: 0.9 }),
+                            0, base + cell * 0.02, 0);
                         const wallMat = std(col);
-                        box(bodyW, bodyH, bodyW, wallMat, 0, base + bodyH / 2, 0);
+                        box(bodyW, bodyH, bodyW, wallMat, 0, base + cell * 0.04 + bodyH / 2, 0);
                         const winMat = themeCache(this, 'win', () =>
                             new THREE.MeshBasicMaterial({ color: 0xfde68a }));
                         const cols = t <= 2 ? 2 : 3;
                         const rows = Math.min(7, 1 + Math.floor(t * 0.9));
-                        const wz = bodyW / 2 + 0.5;
+                        const wz = bodyW / 2 + cell * 0.005;    // just proud of the wall face
+                        const winY = base + cell * 0.04;
                         for (let r = 0; r < rows; r++) {
                             for (let c = 0; c < cols; c++) {
                                 const win = new THREE.Mesh(unitPlaneGeo, winMat);
                                 win.scale.set(cell * 0.12, cell * 0.09, 1);
                                 win.position.set(
                                     (c - (cols - 1) / 2) * bodyW * 0.42,
-                                    base + bodyH * (0.18 + (0.68 / rows) * r),
+                                    winY + bodyH * (0.18 + (0.68 / rows) * r),
                                     wz);
                                 g.add(win);
                             }
                         }
                         // Flat roof slab + parapet for mid/high tiers.
-                        box(bodyW * 1.08, cell * 0.04, bodyW * 1.08, std(0x2b303b), 0, base + bodyH + cell * 0.02, 0);
+                        box(bodyW * 1.08, cell * 0.04, bodyW * 1.08, std(0x2b303b), 0, winY + bodyH + cell * 0.02, 0);
                         if (t >= 4) {
                             // Antenna / spire on tall towers.
                             const spire = new THREE.Mesh(unitSpireGeo, std(0x9aa2b1, { metalness: 0.7, roughness: 0.3 }));
                             spire.scale.setScalar(cell);
-                            spire.position.set(0, base + bodyH + cell * 0.27, 0);
+                            spire.position.set(0, winY + bodyH + cell * 0.27, 0);
                             g.add(spire);
                             const beacon = makeGlowSprite(0xff3b30, cell * 0.18);
-                            beacon.position.set(0, base + bodyH + cell * 0.52, 0);
+                            beacon.position.set(0, winY + bodyH + cell * 0.52, 0);
                             g.add(beacon);
                         }
                         if (t === 8) {
                             // Megatower: side fins.
                             for (const fx of [-1, 1]) {
                                 box(bodyW * 0.18, bodyH * 0.85, bodyW * 0.5, std(0x39404f),
-                                    fx * (bodyW / 2 + bodyW * 0.09), base + bodyH * 0.42, 0);
+                                    fx * (bodyW / 2 + bodyW * 0.09), winY + bodyH * 0.42, 0);
                             }
                         }
                     }
                     // Stand the model UP from the board: local +y (height)
                     // points along the board normal, base flush on the surface.
                     g.rotation.x = Math.PI / 2;
+                    // Props cast shadows onto the board plane.
+                    g.traverse(o => { if (o.isMesh) o.castShadow = true; });
                     return g;
                 }
             },
@@ -2379,6 +2399,8 @@
                 this.renderer.setPixelRatio(currentDpr());
                 this.renderer.setSize(this.boardWidth, this.boardHeight);
                 this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+                this.renderer.shadowMap.enabled = true;
+                this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
                 document.getElementById('game').appendChild(this.renderer.domElement);
 
                 this.scene = new THREE.Scene();
@@ -2408,6 +2430,13 @@
                 this.scene.add(new THREE.AmbientLight(0xffffff, 0.5));
                 const key = new THREE.DirectionalLight(0xffffff, 2.6);
                 key.position.set(-this.boardWidth * 0.5, this.boardHeight * 0.8, 800);
+                key.castShadow = true;
+                key.shadow.mapSize.set(2048, 2048);
+                const sc = key.shadow.camera;
+                sc.left = -this.boardWidth; sc.right = this.boardWidth;
+                sc.top = this.boardHeight; sc.bottom = -this.boardHeight;
+                sc.near = 100; sc.far = 4000;
+                key.shadow.bias = -0.0005;
                 this.scene.add(key);
                 const fill = new THREE.DirectionalLight(0x7dd3fc, 0.7);
                 fill.position.set(this.boardWidth * 0.7, -this.boardHeight * 0.2, 500);
@@ -2707,7 +2736,8 @@
                 tex.colorSpace = THREE.SRGBColorSpace;
                 this.gridMesh = new THREE.Mesh(
                     new THREE.PlaneGeometry(W, H),
-                    new THREE.MeshBasicMaterial({ map: tex }));
+                    new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, metalness: 0 }));
+                this.gridMesh.receiveShadow = true;
                 // Sit the grid just behind the tile backs so cubes visually
                 // stand ON the board plane.
                 this.gridMesh.position.set(W / 2, H / 2, -(this.cellSize * 0.45 + 1));
