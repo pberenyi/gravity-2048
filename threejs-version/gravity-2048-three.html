@@ -49,7 +49,9 @@
                     ':root { --gap: calc(3 * var(--u)); --cell: clamp(calc(20 * var(--u)), calc((100dvh - 64 * var(--u) - 19 * var(--gap)) / 20), calc(48 * var(--u))); }',
                     'body { padding: calc(10 * var(--u)); }',
                     '.layout { flex-direction: column; align-items: center; }',
-                    '.side { width: min(100%, calc(280 * var(--u))); }',
+                    // Stacked below the board: 60% of a tall board would make a
+                    // pointless mega-panel, so the side reverts to natural height.
+                    '.side { width: min(100%, calc(280 * var(--u))); height: auto; }',
                     '.stat small { font-size: calc(10 * var(--u)); }'
                 ]],
                 ['max-height', 500, [
@@ -93,10 +95,17 @@
             --u: 1px;   /* fallback; the head script sets this to (1/devicePixelRatio)px */
             --gap: calc(4 * var(--u));
             --side-w: clamp(calc(150 * var(--u)), 20vw, calc(210 * var(--u)));   /* side panel width — scales with viewport */
+            /* No physical-px cap on the cell: a 64*--u (64 physical px) ceiling
+               starved the board on high-resolution displays at OS scaling —
+               e.g. 4K @ 200% (CSS viewport 1920x1080) the height-fit term
+               wants ~50 CSS px but the cap held it at 32, leaving the board at
+               ~2/3 of the screen height. The min() of the height/width fit
+               terms already bounds the cell to the viewport, so the ceiling
+               only needs to stay above the height-fit term. */
             --cell: clamp(calc(18 * var(--u)),
                 min(calc((100dvh - 88 * var(--u) - 19 * var(--gap)) / 20),
                     calc((100vw - var(--side-w) - 72 * var(--u)) / 10)),
-                calc(64 * var(--u)));
+                calc(100dvh / 20));
             --board-w: 10;
             --board-h: 20;
             --bg: #0d0817;
@@ -401,9 +410,20 @@
             touch-action: none;
         }
 
-        /* Control deck beside the screen. */
+        /* Control deck beside the screen. Target ~60% of the board's height
+           (20 cells + 19 gaps, the same expression the JS uses for the canvas).
+           min-height: fit-content is the floor: on small boards the natural
+           content (~625 physical px) is taller than 60%, and clipping it
+           would be worse than breaking the ratio. On tall boards the slack
+           is spread between the sections (justify-content: space-between). */
         .side {
             position: relative;
+            display: flex;
+            flex-direction: column;
+            /* Spread any slack between the sections instead of stretching one. */
+            justify-content: space-between;
+            height: calc(0.6 * (20 * var(--cell) + 19 * var(--gap)));
+            min-height: fit-content;
             width: var(--side-w);
             flex: 0 0 var(--side-w);
             background: linear-gradient(180deg, var(--cabinet-hi), var(--cabinet) 35%, #0e0918);
